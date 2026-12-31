@@ -3,15 +3,14 @@
 import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Scrollbar, v_virtual_list } from "gpui-base";
 import { theme, exec, checking } from "herdr";
-import { tr, lang } from "./i18n.js";
-import { foundRu } from "./ru.js";
+import { tr } from "./i18n.js";
 import {
   icon, attach, workspace, bus, baseName, dirName, joinPath, fileIcon, iconButton, viewTitle, badge, poked, byteToIndex, PANEL_BORDER,
   openFile, clip, isDark, BLUE } from "./common.js";
 import { perform, confirm } from "./actions.js";
 
 const ROW = 22, MAX_MATCHES = 5000;
-const found = (total, files) => (lang() === "ru" ? foundRu(total, files) : `${total} ${total === 1 ? "result" : "results"} in ${files} ${files === 1 ? "file" : "files"}`);
+const found = (total, files) => `${total} ${total === 1 ? "result" : "results"} in ${files} ${files === 1 ? "file" : "files"}`;
 
 export class Search {
   constructor(view, cx) {

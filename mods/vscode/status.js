@@ -4,7 +4,7 @@
 import { div, Background, PathBuilder } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, agents, readTextFile, home, checking } from "herdr";
-import { tr, lang } from "./i18n.js";
+import { tr } from "./i18n.js";
 import { icon, attach, workspace, repoOf, bus, ops, center, showTerminal, waiting, agentName, BLUE } from "./common.js";
 import { perform } from "./actions.js";
 import { editorInfo } from "./editor.js";
@@ -22,11 +22,11 @@ function left(sec) {
 const clock = (sec) => new Date(sec * 1000).toTimeString().slice(0, 5);
 function limitInfo(name, span, limit) {
   if (typeof limit?.used_percentage !== "number") return null;
-  const rest = limit.resets_at - Date.now() / 1000, day = new Date(limit.resets_at * 1000), two = (n) => String(n).padStart(2, "0");
+  const rest = limit.resets_at - Date.now() / 1000, day = new Date(limit.resets_at * 1000);
   const seen = tr("As of {0}", clock(limit.at));
   // Past its reset the old figure means nothing, and the new one comes with the next answer.
   if (rest <= 0) return { name, used: 0, percent: "—", rest: tr("reset"), tip: tr("Claude's {0} limit has reset, no new data yet\n{1}", span, seen) };
-  const percent = `${Math.round(limit.used_percentage)}%`, date = lang() === "ru" ? `${two(day.getDate())}.${two(day.getMonth() + 1)}` : `${MONTHS[day.getMonth()]} ${day.getDate()}`;
+  const percent = `${Math.round(limit.used_percentage)}%`, date = `${MONTHS[day.getMonth()]} ${day.getDate()}`;
   const when = `${rest > 86400 ? `${date} ` : ""}${tr("at {0}", clock(limit.resets_at))}`;
   return { name, used: Math.min(100, Math.max(0, limit.used_percentage)), percent, rest: left(rest), tip: tr("Claude's {0} limit: {1} used\nResets in {2}, {3}\n{4}", span, percent, left(rest), when, seen) };
 }

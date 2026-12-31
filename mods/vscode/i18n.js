@@ -1,14 +1,4 @@
-// The mod's language. The code holds the English text, which is also the key of its translation in ru.js.
-// The person chooses in Settings > Look: the layout's "language" option, English by default.
-import { layoutOptions } from "herdr";
-import { RU } from "./ru.js";
-
-const TEXTS = { ru: RU };
-
-export const lang = () => (TEXTS[layoutOptions().language] ? layoutOptions().language : "en");
-
-// tr("Delete “{0}”?", name). Ask when the text is shown, not when a module loads: the language can change.
+// The mod's texts are English. tr("Delete “{0}”?", name) fills {0}, {1}… with the values.
 export function tr(text, ...values) {
-  const out = TEXTS[lang()]?.[text] ?? text;
-  return values.length ? out.replace(/\{(\d)\}/g, (_, i) => values[i]) : out;
+  return values.length ? text.replace(/\{(\d)\}/g, (_, i) => values[i]) : text;
 }

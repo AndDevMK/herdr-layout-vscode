@@ -4,7 +4,7 @@
 import { div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, settings, readTextFile, writeTextFile, focused, exec, checking, run, appHome, notify, agents, spaces } from "herdr";
-import { tr, lang } from "./i18n.js";
+import { tr } from "./i18n.js";
 import {
   icon, attach, workspace, repoOf, repoAt, bus, bump, baseName, relPath, joinPath, fileIcon, language, syntaxColors,
   spaceEditors, setSpaceEditors, allEditors, showTerminal, showEditor, hideEditor, center, agentName, iconButton, poked, markDirty, READ,
@@ -457,8 +457,7 @@ export class EditorPart {
     if (doc.dirty) { notify({ title: tr("Save the file first (Ctrl+S)"), body: tr("The agent reads it from disk, so the line numbers may not match."), level: "warning", timeout: 5000 }); return; }
     const at = this.remarkPlace(tab, doc);
     if (!at) { notify({ title: tr("Select lines"), body: tr("Click a changed line or drag over several."), timeout: 4000 }); return; }
-    if (!this.remarkInput || this.remarkLang !== lang()) {
-      this.remarkLang = lang();
+    if (!this.remarkInput) {
       this.remarkInput = InputState.new({ placeholder: tr("Remark to the agent. Enter inserts it into the terminal") });
       this.remarkInput.on("submit", (_e, cx) => this.sendRemark(cx));
     }

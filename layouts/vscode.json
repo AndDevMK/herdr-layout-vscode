@@ -3,22 +3,6 @@
   "title": "VSCode",
   "preview": "mods/vscode/preview.svg",
   "options": {
-    "language": {
-      "kind": "choice",
-      "label": "Language",
-      "description": "Hints, dialogs, messages and the status bar of the VSCode layout.",
-      "default": "en",
-      "choices": [
-        {
-          "value": "en",
-          "label": "English"
-        },
-        {
-          "value": "ru",
-          "label": "Русский"
-        }
-      ]
-    },
     "space_marks": {
       "kind": "choice",
       "label": "Space marks",
