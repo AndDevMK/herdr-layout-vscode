@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the VSCode layout for Herdr: layouts/vscode.json and mods/vscode.
+# Installs the VSCode layout for Herdr: layouts/vscode.json, mods/vscode and the JetBrains Darcula theme.
 # Anything it replaces is kept in ~/.local/share/herdr-vscode-backups/<time>/.
 set -eu
 
@@ -20,13 +20,14 @@ if [ ! -d "$HERDR" ]; then
   echo "Herdr not found: $HERDR (start Herdr at least once, or set HERDR_APP_HOME)" >&2
   exit 1
 fi
-mkdir -p "$HERDR/mods" "$HERDR/layouts"
+mkdir -p "$HERDR/mods" "$HERDR/layouts" "$HERDR/themes"
 
 # Keep what is replaced.
-if [ -e "$HERDR/mods/vscode" ] || [ -e "$HERDR/layouts/vscode.json" ]; then
+if [ -e "$HERDR/mods/vscode" ] || [ -e "$HERDR/layouts/vscode.json" ] || [ -e "$HERDR/themes/jetbrains-darcula.json" ]; then
   mkdir -p "$BACKUP"
   if [ -e "$HERDR/mods/vscode" ]; then mv "$HERDR/mods/vscode" "$BACKUP/mod-vscode"; fi
   if [ -e "$HERDR/layouts/vscode.json" ]; then cp "$HERDR/layouts/vscode.json" "$BACKUP/vscode.json"; fi
+  if [ -e "$HERDR/themes/jetbrains-darcula.json" ]; then cp "$HERDR/themes/jetbrains-darcula.json" "$BACKUP/jetbrains-darcula.json"; fi
   echo "The previous version is saved in $BACKUP"
 fi
 
@@ -37,6 +38,7 @@ cp -R "$SRC/mods/vscode" "$TMP"
 mv "$TMP" "$HERDR/mods/vscode"
 
 cp "$SRC/layouts/vscode.json" "$HERDR/layouts/vscode.json"
+cp "$SRC/themes/jetbrains-darcula.json" "$HERDR/themes/jetbrains-darcula.json"
 
 if command -v herdr-app >/dev/null 2>&1; then
   herdr-app check "$HERDR/mods/vscode" || true

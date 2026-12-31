@@ -6,7 +6,7 @@ import { theme, checking } from "herdr";
 import { tr } from "./i18n.js";
 import {
   icon, attach, workspace, repoOf, bus, listDirectory, listFolders, shownPath, joinPath, relPath, baseName, dirName, decorations, isIgnored, changedSince,
-  gitColor, fileIcon, openFile, activeTab, iconButton, viewTitle, poked, markDirty,
+  gitColor, fileIcon, folderIcon, openFile, activeTab, iconButton, viewTitle, poked, markDirty, PANEL_BORDER,
 } from "./common.js";
 import { openMenu, perform } from "./actions.js";
 
@@ -193,8 +193,7 @@ export class Explorer {
       .child(div().w(PAD + row.depth * INDENT).flex_none())
       .child(div().w(16).h(ROW).flex_none().flex().items_center().justify_center()
         .when(row.dir, (el) => el.child(icon(row.open ? "chevron-down" : "chevron-right", 14).text_color(t.muted))))
-      .when(!row.dir, (el) => el.child(div().mr(6).flex_none().child(fileIcon(row.name, 16))))
-      .when(row.dir, (el) => el.child(div().w(2).flex_none()))
+      .when(!row.loading, (el) => el.child((row.dir ? folderIcon(row.name, row.open, 16) : fileIcon(row.name, 16)).mr(6)))
       .child(div().flex_1().min_w(0).truncate().text_color(color).when(ignored, (el) => el.opacity(0.8)).child(row.name))
       .when(Boolean(k), (el) => el.child(row.dir
         ? div().w(14).flex_none().flex().justify_end().child(div().size(6).rounded_full().bg(color))
@@ -237,7 +236,7 @@ export class Explorer {
     const note = !ws ? tr("No active space") : !ws.root ? tr("Looking up the folder…") : this.error ? this.error
       : !this.lists.has("") ? tr("Loading…") : !rows.length && !this.rootClosed ? tr("The folder is empty") : null;
 
-    return v_flex().id("vsc-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+    return v_flex().id("vsc-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .child(viewTitle(t, "EXPLORER", [
         iconButton(t, "ex-quick", "search", tr("Go to File…"), () => perform("editor.quickOpen", args)),
         iconButton(t, "ex-more", "ellipsis", tr("More…"), () => ws?.root && openMenu("explorer", args)),
@@ -245,6 +244,7 @@ export class Explorer {
       .child(h_flex().id("ex-root").h(22).flex_none().pl(2).pr(6).gap(1).items_center().cursor_pointer()
         .on_click((_e, cx) => { this.rootClosed = !this.rootClosed; cx.notify(); })
         .child(icon(this.rootClosed ? "chevron-right" : "chevron-down", 16).text_color(t.foreground))
+        .when(Boolean(rootName), (el) => el.child(div().mr(3).flex_none().child(folderIcon(rootName, !this.rootClosed, 16, true))))
         .child(div().flex_1().min_w(0).truncate().text_size(11).font_bold().child(rootName.toUpperCase()))
         .when(Boolean(ws?.root), (el) => el
           .child(iconButton(t, "ex-new-file", "new-file", tr("New File…"), () => perform("fs.newFileAsk", { ...args, dir: this.targetDir() }), { size: 20, iconSize: 15 }))

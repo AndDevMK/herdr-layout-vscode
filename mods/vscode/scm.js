@@ -5,7 +5,7 @@ import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { theme, checking } from "herdr";
 import { tr } from "./i18n.js";
 import {
-  icon, attach, workspace, repoOf, bus, baseName, dirName, joinPath, letterOf, gitColor, fileIcon, iconButton,
+  icon, attach, workspace, repoOf, bus, baseName, dirName, joinPath, letterOf, gitColor, fileIcon, iconButton, PANEL_BORDER,
   viewTitle, badge, ops, poked, markDirty, isDark, openFile, activeTab, shownPath, BLUE } from "./common.js";
 import { openMenu, perform, openDiff, scmBox } from "./actions.js";
 import { Graph } from "./graph.js";
@@ -109,7 +109,7 @@ export class Scm {
       iconButton(t, "scm-refresh", "refresh", tr("Refresh"), () => markDirty(r)),
       iconButton(t, "scm-more", "ellipsis", tr("More… (all Git commands)"), () => openMenu("scm", this.args(), "pointer", 260)),
     ] : []);
-    const root = v_flex().id("vsc-scm").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+    const root = v_flex().id("vsc-scm").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .on_size_change((size, cx) => { this.size = size; })
       .child(header)
       .child(div().h(2).flex_none().w_full().when(busy || Boolean(r?.scanning && !r.status), (el) => el.bg(BLUE).loop("opacity", { from: 0.25, to: 1, period: 900 })));

@@ -6,7 +6,7 @@ import { theme, exec, checking } from "herdr";
 import { tr, lang } from "./i18n.js";
 import { foundRu } from "./ru.js";
 import {
-  icon, attach, workspace, bus, baseName, dirName, joinPath, fileIcon, iconButton, viewTitle, badge, poked, byteToIndex,
+  icon, attach, workspace, bus, baseName, dirName, joinPath, fileIcon, iconButton, viewTitle, badge, poked, byteToIndex, PANEL_BORDER,
   openFile, clip, isDark, BLUE } from "./common.js";
 import { perform, confirm } from "./actions.js";
 
@@ -228,7 +228,7 @@ export class Search {
       : this.running && !this.results ? tr("Searching…")
       : this.results ? (this.total ? found(this.total, this.results.length) + (this.truncated ? tr(" (not all shown)") : "") : tr("Nothing found"))
       : "";
-    return v_flex().id("vsc-search").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+    return v_flex().id("vsc-search").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .child(viewTitle(t, "SEARCH", [
         iconButton(t, "s-refresh", "refresh", tr("Search Again"), (_e, cx) => this.run(cx)),
         iconButton(t, "s-clear", "clear", tr("Clear Results"), (_e, cx) => { this.inputs.query.set_value(""); this.results = null; this.searched = null; cx.notify(); }),

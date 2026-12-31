@@ -1,3 +1,6 @@
 # Herdr writes these next to every mod by itself
 gpui-kit.d.ts
 jsconfig.json
+
+# macOS Finder metadata
+.DS_Store

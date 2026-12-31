@@ -55,7 +55,7 @@ Then switch to the layout with **Ctrl+Shift+L** or:
 herdr-app do layout.switch --name vscode
 ```
 
-Your own layout stays where it was, and the same Ctrl+Shift+L brings it back. The installer copies `layouts/vscode.json` and `mods/vscode/` to `~/.config/herdr-app` and keeps a previous version in `~/.local/share/herdr-vscode-backups/` (on Windows, `%LOCALAPPDATA%\herdr-vscode-backups\`). You can also copy these two by hand.
+Your own layout stays where it was, and the same Ctrl+Shift+L brings it back. The installer copies `layouts/vscode.json`, `mods/vscode/` and the layout's theme `themes/jetbrains-darcula.json` to `~/.config/herdr-app` and keeps a previous version in `~/.local/share/herdr-vscode-backups/` (on Windows, `%LOCALAPPDATA%\herdr-vscode-backups\`). You can also copy these by hand.
 
 To update, run `git pull` and the installer again. Save the files open in Herdr's editor first.
 
@@ -195,8 +195,8 @@ Herdr reloads a mod when its files change. Check your edits with `herdr-app chec
 
 ## License
 
-[MIT](LICENSE). The Lucide icons keep [their own license](licenses/Lucide.txt).
+[MIT](LICENSE). The Lucide icons and the vscode-icons file icons keep [their own](licenses/Lucide.txt) [licenses](licenses/vscode-icons.txt).
 
 ## Credits
 
-Most icons come from [Lucide](https://lucide.dev) ([license](licenses/Lucide.txt)). This is an independent project, not affiliated with Microsoft or Herdr. Visual Studio Code is a trademark of Microsoft.
+Most UI icons come from [Lucide](https://lucide.dev) ([license](licenses/Lucide.txt)). File and folder icons come from [vscode-icons](https://github.com/vscode-icons/vscode-icons) ([license](licenses/vscode-icons.txt)); rebuild them with `npx --yes tsx tools/build-file-icons.mjs /path/to/vscode-icons`. This is an independent project, not affiliated with Microsoft or Herdr. Visual Studio Code is a trademark of Microsoft.

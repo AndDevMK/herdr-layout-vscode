@@ -2,7 +2,7 @@
 // editor that saves with Ctrl+S without overwriting what an agent wrote meanwhile, Markdown
 // preview, and read-only diff, commit and GitHub Actions log views.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, ScrollHandle, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, settings, readTextFile, writeTextFile, focused, exec, checking, run, appHome, notify, agents, spaces } from "herdr";
 import { tr, lang } from "./i18n.js";
 import {
@@ -120,10 +120,23 @@ function diffRows(lines) {
   return rows.slice(0, 20000);
 }
 
+// Like VSCode's text files: Markdown, plain text and other prose wrap to the editor width from the
+// start; code and config files open unwrapped.
+const WRAP_BY_DEFAULT = new Set(["md", "markdown", "mdx", "txt", "text", "rst", "adoc", "asciidoc", "log"]);
+function wrapsByDefault(name) {
+  const n = name.toLowerCase();
+  return WRAP_BY_DEFAULT.has(n.includes(".") ? n.split(".").pop() : "");
+}
+
 export class EditorPart {
   constructor(view, cx) {
     this.view = view;
-    this.tabScroll = ScrollHandle.new();
+    this.tabX = 0;            // horizontal scroll of the editor tab strip
+    this.tabViewport = 0;     // visible width of the strip, in layout px
+    this.tabWidths = new Map(); // tab id -> width, in layout px
+    this.tabDrag = null;      // tab being dragged to a new place
+    this.tabDrop = null;      // tab the pointer is over during a drag
+    this.tabMovedAt = 0;      // when a drop happened: ignore the click that follows
     this.diffScroll = VirtualListScrollHandle.new();
     this.picked = null; // rows picked in a diff: { id, a, b, dragging }
     this.remark = null; // the remark being written: { id, at: { path, from, to, removed, version } }
@@ -232,15 +245,15 @@ export class EditorPart {
     const lang = language(log ? "log.txt" : baseName(doc.tab.path));
     const indent = detectIndent(text);
     const big = text.length > 700000, readonly = log || Boolean(doc.tab.on) || big;
-    const s = settings();
+    const s = settings(), wraps = wrapsByDefault(log ? "log.txt" : baseName(doc.tab.path));
     const state = EditorState.new({
       language: lang.id, value: text, readonly,
       font_family: s.font_family, font_size: s.font_size,
-      soft_wrap: lang.id === "markdown", tab_size: indent.size, hard_tabs: indent.tabs, syntax: syntaxColors(),
+      soft_wrap: wraps, tab_size: indent.size, hard_tabs: indent.tabs, syntax: syntaxColors(),
     });
     Object.assign(doc, {
       state, disk: text, base: state.value(), lang, indent, eol: text.includes("\r\n") ? "CRLF" : "LF",
-      wrap: lang.id === "markdown", readonly, big, preview: false, dirty: false,
+      wrap: wraps, readonly, big, preview: false, dirty: false,
     });
     state.on("change", (_e, cx) => this.changed(doc, cx));
   }
@@ -558,11 +571,70 @@ export class EditorPart {
           .on_click(reset).child(`${Math.round(b.scale * 100)}%`)));
   }
 
+  // ------------------------------------------------------------ tabs
+
+  // Moves the dragged tab into the place of the tab it was dropped on and shows it.
+  moveTab(fromId, toId, cx) {
+    const cur = spaceEditors(this.space);
+    const tabs = cur.tabs.slice();
+    const from = tabs.findIndex((t) => t.id === fromId), to = tabs.findIndex((t) => t.id === toId);
+    if (from < 0 || to < 0 || from === to) return;
+    const [moved] = tabs.splice(from, 1);
+    tabs.splice(to, 0, moved);
+    this.tabMovedAt = Date.now();
+    setSpaceEditors(this.space, { ...cur, tabs, active: fromId });
+    cx.notify();
+  }
+
+  tabTotalWidth(tabs) {
+    return tabs.reduce((sum, t) => sum + (this.tabWidths.get(t.id) ?? 0), 0);
+  }
+
+  // Keeps the active tab inside the visible part of the strip, once layout has measured widths.
+  revealActive(cx) {
+    cx.timer.after(30, (cx) => {
+      const cur = spaceEditors(this.space);
+      const active = cur.tabs.find((t) => t.id === cur.active);
+      if (!active || !this.tabViewport) return;
+      let x = 0, start = null, end = null;
+      for (const t of cur.tabs) {
+        const w = this.tabWidths.get(t.id) ?? 0;
+        if (t.id === active.id) { start = x; end = x + w; break; }
+        x += w;
+      }
+      if (start === null) return;
+      const max = Math.max(0, this.tabTotalWidth(cur.tabs) - this.tabViewport);
+      let next = this.tabX;
+      if (start < next) next = start;
+      else if (end > next + this.tabViewport) next = end - this.tabViewport;
+      next = Math.min(max, Math.max(0, next));
+      if (Math.abs(next - this.tabX) > 0.5) { this.tabX = next; cx.notify(); }
+    });
+  }
+
+  // Mouse wheel (up/down) and a trackpad swipe both move the tab strip sideways.
+  wheelTabs(e, cx) {
+    const horizontal = Math.abs(e.delta.x) > Math.abs(e.delta.y);
+    const raw = e.delta_lines
+      ? (horizontal ? e.delta_lines.x : e.delta_lines.y) * 24
+      : (horizontal ? e.delta.x : e.delta.y);
+    if (!raw) return;
+    cx.stop_propagation();
+    const cur = spaceEditors(this.space);
+    const max = Math.max(0, this.tabTotalWidth(cur.tabs) - this.tabViewport);
+    if (max <= 0) return;
+    const z = settings().zoom ?? 1;
+    const next = Math.min(max, Math.max(0, this.tabX - raw / z));
+    if (Math.abs(next - this.tabX) > 0.01) { this.tabX = next; cx.notify(); }
+  }
+
   // ------------------------------------------------------------ drawing
 
   tabItem(t, tab, active, i) {
     const doc = docs.get(tab.id);
     const hover = this.hoverTab === tab.id;
+    const dragging = this.tabDrag === tab.id;
+    const drop = Boolean(this.tabDrag) && this.tabDrag !== tab.id && this.tabDrop === tab.id;
     const name = tab.kind === "file" ? baseName(tab.path) : tab.title;
     const status = tab.kind === "file" ? this.decoFor(tab.path) : null;
     const lead = tab.kind === "file" ? fileIcon(name, 16)
@@ -573,13 +645,38 @@ export class EditorPart {
       .bg(active ? t.background : t.chrome).border_r(1).border_color(t.border)
       .text_color(active ? t.foreground : t.muted).text_size(13)
       .when(!active, (el) => el.border_b(1))
-      .on_hover((h, cx) => { if (h) this.hoverTab = tab.id; else if (this.hoverTab === tab.id) this.hoverTab = null; cx.notify(); })
+      .when(dragging, (el) => el.opacity(0.55))
+      .when(drop, (el) => el.border_l(2).border_color(BLUE))
+      .on_hover((h, cx) => {
+        let changed = false;
+        if (h) {
+          if (this.hoverTab !== tab.id) { this.hoverTab = tab.id; changed = true; }
+          if (this.tabDrag && this.tabDrag !== tab.id && this.tabDrop !== tab.id) { this.tabDrop = tab.id; changed = true; }
+        } else {
+          if (this.hoverTab === tab.id) { this.hoverTab = null; changed = true; }
+          if (this.tabDrop === tab.id) { this.tabDrop = null; changed = true; }
+        }
+        if (changed) cx.notify();
+      })
+      .on_size_change((size, cx) => {
+        const w = size.width / (settings().zoom ?? 1);
+        if (Math.abs((this.tabWidths.get(tab.id) ?? -1) - w) > 0.5) { this.tabWidths.set(tab.id, w); cx.notify(); }
+      })
       .on_mouse_down("middle", (_e, cx) => { cx.stop_propagation(); this.close([tab.id], cx); })
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu("editor-tab", { id: tab.id, kind: tab.kind, path: tab.path, root: tab.root, on: tab.on, space: this.space, rel: tab.rel, staged: tab.staged, untracked: tab.untracked }); })
-      .on_click((e, cx) => { this.activate(tab.id); if (e.click_count >= 2) this.pin(tab.id); showEditor(); cx.notify(); })
+      .on_mouse_down("left", (_e, cx) => { this.tabDrag = tab.id; this.tabDrop = null; })
+      .on_mouse_up("left", (_e, cx) => {
+        const from = this.tabDrag;
+        this.tabDrag = null; this.tabDrop = null;
+        if (from && from !== tab.id) this.moveTab(from, tab.id, cx);
+      })
+      .on_click((e, cx) => {
+        if (Date.now() - this.tabMovedAt < 250) return;
+        this.activate(tab.id); if (e.click_count >= 2) this.pin(tab.id); showEditor(); cx.notify();
+      })
       .when(active, (el) => el.child(div().absolute().top(0).left(0).right(0).h(1).bg(BLUE)))
       .child(div().flex_none().child(lead))
-      .child(div().max_w(220).truncate().when(Boolean(tab.preview), (el) => el.italic())
+      .child(div().max_w(220).truncate()
         .when(Boolean(status), (el) => el.text_color(gitColor(status))).child(name))
       .child(div().id(`ed-close-${i}`).size(20).flex_none().flex().items_center().justify_center().rounded(4)
         .hover((s) => s.bg(t.hover))
@@ -627,8 +724,6 @@ export class EditorPart {
     if (tab?.kind === "file" && isSvg(doc))
       out.push(iconButton(t, "ed-preview", doc.preview ? "code" : "preview", doc.preview ? tr("Show Source (Ctrl+Shift+V)") : tr("Preview SVG (Ctrl+Shift+V)"), (_e, cx) => this.command("preview", tab.id, cx), { active: doc.preview }));
     if (tab?.kind === "log") out.push(iconButton(t, "ed-web", "globe", tr("Open on GitHub"), (_e, cx) => cx.open_url(tab.url)));
-    if (doc?.state)
-      out.push(iconButton(t, "ed-wrap", "wrap", doc.wrap ? tr("Word Wrap: on (Alt+Z)") : tr("Word Wrap: off (Alt+Z)"), (_e, cx) => this.command("wrap", tab.id, cx), { active: doc.wrap }));
     if (tab?.kind === "file" && this.decoFor(tab.path) && this.decoFor(tab.path) !== "D") {
       const r = repoOf(this.ws), rel = relPath(r.root, tab.path);
       const f = r.status.files.find((x) => x.path === rel);
@@ -640,9 +735,6 @@ export class EditorPart {
         ? iconButton(t, "ed-unstage", "minus", "Unstage", () => perform("git.unstage", { ...a, paths: [tab.rel] }))
         : iconButton(t, "ed-stage", "plus", "Stage", () => perform("git.stage", { ...a, paths: [tab.rel] })));
     }
-    if (tab && tab.kind !== "log" && (tab.kind !== "file" || doc?.state))
-      out.push(iconButton(t, "ed-remark-open", "comment", tab.kind === "file" ? tr("Remark to the agent on the selected lines (Ctrl+Shift+M)") : tr("Remark to the agent: click a line or drag over several (Ctrl+Shift+M)"), (_e, cx) => this.openRemark(cx), { active: this.remark?.id === tab.id }));
-    if (!center().terminal) out.push(iconButton(t, "ed-terminal", "terminal", tr("Show Terminal (Ctrl+`)"), () => hideEditor()));
     out.push(iconButton(t, "ed-more", "ellipsis", tr("More…"), () => tab && openMenu("editor-tab", { id: tab.id, kind: tab.kind, path: tab.path, root: tab.root, on: tab.on, space: this.space, rel: tab.rel, staged: tab.staged, untracked: tab.untracked })));
     return out;
   }
@@ -802,12 +894,12 @@ export class EditorPart {
     }
     if (tab && this.activeSeen !== tab.id) {
       this.activeSeen = tab.id;
-      const i = state.tabs.findIndex((x) => x.id === tab.id);
-      if (i >= 0) this.tabScroll.scroll_to_item(i);
+      this.revealActive(cx);
       if (doc?.state) this.checkedAt = 0;
     }
 
     const root = v_flex().id("vsc-editor").size_full().min_h(0).bg(t.background).text_color(t.foreground).relative()
+      .on_window_mouse_up("left", (_e, cx) => { if (this.tabDrag || this.tabDrop) { this.tabDrag = null; this.tabDrop = null; cx.notify(); } })
       .key_context("VscEditor")
       .on_action("vscode::Save", (_e, cx) => doc && this.save(doc, cx))
       .on_action("vscode::Close", (_e, cx) => tab && this.close([tab.id], cx))
@@ -830,12 +922,19 @@ export class EditorPart {
     else body = v_flex().flex_1().min_h(0).when(tab.kind === "commit", (el) => el.child(this.commitHeader(t, doc))).child(this.diffView(t, doc, Math.max(12, size * 0.8)));
 
     const bar = doc ? this.conflictBar(t, doc) : null;
+    const tabMax = Math.max(0, this.tabTotalWidth(state.tabs) - this.tabViewport);
+    const tabX = Math.min(Math.max(0, this.tabX), tabMax);
+    if (tabX !== this.tabX) this.tabX = tabX;
     return root
       .child(h_flex().h(35).flex_none().bg(t.chrome)
-        .child(h_flex().id("ed-tab-strip").flex_1().min_w(0).h_full().overflow_x_scroll().track_scroll(this.tabScroll)
-          .on_scroll_wheel((e, cx) => { /* wheel scrolls the strip sideways */ })
-          .children(state.tabs.map((x, i) => this.tabItem(t, x, x.id === tab.id, i)))
-          .child(div().flex_1().h_full().border_b(1).border_color(t.border)))
+        .child(h_flex().id("ed-tab-strip").flex_1().min_w(0).h_full().relative().overflow_hidden()
+          .on_size_change((size, cx) => {
+            const w = size.width / (settings().zoom ?? 1);
+            if (Math.abs(this.tabViewport - w) > 0.5) { this.tabViewport = w; if (this.tabX > 0) cx.notify(); }
+          })
+          .on_scroll_wheel((e, cx) => this.wheelTabs(e, cx))
+          .child(h_flex().id("ed-tab-row").absolute().left(-tabX).top(0).h_full().items_center()
+            .children(state.tabs.map((x, i) => this.tabItem(t, x, x.id === tab.id, i)))))
         .child(h_flex().h_full().flex_none().px(6).gap(2).items_center().border_b(1).border_color(t.border).children(this.actions(t, tab, doc))))
       .child(this.crumbs(t, tab))
       .when(Boolean(bar), (el) => el.child(bar))

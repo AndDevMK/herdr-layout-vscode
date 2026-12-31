@@ -5,7 +5,7 @@ import { div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, run, openOverlay, theme, window, layout, settings } from "herdr";
 import { tr } from "./i18n.js";
-import { icon, findNode, showTerminal, toggleEditor, toggleBeside, center, tabLabel, leadPane, attach, workspace, bus, ROOT } from "./common.js";
+import { icon, findNode, showTerminal, center, tabLabel, leadPane, attach, workspace, bus, ROOT } from "./common.js";
 import { perform } from "./actions.js";
 import { finished, programIcon, statusMark, openTabList } from "./tabs.js";
 
@@ -85,7 +85,7 @@ export class Titlebar {
       const name = tabLabel(c, lead);
       const on = c.active;
       const ink = on ? t.foreground : t.muted, mark = statusMark(t, c.status);
-      return h_flex().id(`tt-${c.id}`).h(28).px(10).gap(7).rounded(6).items_center().flex_none().text_size(12.5).cursor_pointer()
+      return h_flex().id(`tt-${c.id}`).h(28).px(10).gap(7).rounded(10).items_center().flex_none().text_size(12.5).cursor_pointer()
         .when(on && !editor, (el) => el.bg(t.selected).font_medium())
         .when(on && editor, (el) => el.border_1().border_color(t.border))
         .when(!on || editor, (el) => el.hover((s) => s.bg(t.hover)))
@@ -109,10 +109,10 @@ export class Titlebar {
           .child(icon("close", 12))));
     };
 
-    const button = (id, glyph, tip, action, size = 28, on = false) => div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(6)
+    const button = (id, glyph, tip, action, size = 28, on = false) => div().id(id).size(size).flex_none().flex().items_center().justify_center().rounded(9)
       .when(on, (el) => el.bg(t.selected)).text_color(on ? t.foreground : t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).accessibility_label(tip)
       .on_mouse_down("left", stop).on_click(action).child(icon(glyph, 15));
-    const chip = (id, glyph, text, tip, action) => h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(6).cursor_pointer()
+    const chip = (id, glyph, text, tip, action) => h_flex().id(id).h(24).px(7).gap(4).flex_none().items_center().rounded(8).cursor_pointer()
       .text_size(12).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).accessibility_label(tip)
       .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.anchor = { x: e.position.x - e.local_position.x, y: 34 * settings().zoom }; })
       .on_click(action).child(icon(glyph, 14)).child(text);
@@ -134,16 +134,7 @@ export class Titlebar {
         .when(hidden.length > 0, (el) => el.child(chip("tt-hidden", "chevron-down", String(hidden.length), tr("Tabs that didn't fit"), () => openTabList(this.anchor, space.id, hidden.length, hidden))))
         .child(button("tt-new", "plus", tr("New tab (agent or terminal)"), () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
         .when(done > 0, (el) => el.child(chip("tt-finished", "check", tr("Finished {0}", done), tr("Viewed sessions marked “✓”: open or close"), () => openTabList(this.anchor, space.id, done)))))
-      .child(h_flex().id("tt-command").w(340).max_w_full().h(26).flex_shrink(1).min_w(120).px(10).gap(8).items_center().justify_center().rounded(6)
-        .bg(t.hover).border_1().border_color(t.border).text_color(t.muted).text_size(12.5).cursor_pointer()
-        .hover((s) => s.bg(t.selected).text_color(t.foreground)).tooltip(tr("Name — project files\n> — commands (Ctrl+Shift+P)\n@ — agents and tabs"))
-        .on_mouse_down("left", stop)
-        .on_click(() => perform("editor.quickOpen", { root: ws?.root ?? null, on: ws?.on ?? null, space: ws?.space ?? null }))
-        .child(icon("search", 14))
-        .child(div().min_w(0).truncate().child(tr("{0}: files, > commands, @ agents", space?.name ?? "Herdr"))))
       .child(h_flex().flex_none().h_full().gap(4).items_center()
-        .child(button("tt-editor", editor ? "terminal" : "files-1", both ? tr("Hide Editor (Ctrl+`)") : editor ? tr("Show Terminal (Ctrl+`)") : tr("Show Editor (Ctrl+`)"), toggleEditor))
-        .child(button("tt-beside", "split", both ? tr("Remove the Editor from the Side (Ctrl+Shift+S)") : tr("Terminal and Editor Side by Side (Ctrl+Shift+S)"), toggleBeside, 28, both))
         .child(button("tt-sidebar", "panel-right", sidebar?.hidden ? tr("Show Right Sidebar (Ctrl+Shift+B)") : tr("Hide Right Sidebar (Ctrl+Shift+B)"), () => run("layout.toggle", { id: "sidebar" })))
         .when(Boolean(w?.buttons), (el) => el.child(h_flex().ml(10).gap(8).flex_none()
           .child(caption("tt-min", "win-min", tr("Minimize"), () => run("window.minimize")))

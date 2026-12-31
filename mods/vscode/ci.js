@@ -6,7 +6,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { theme, exec, shared, setShared, window, notify } from "herdr";
 import { tr } from "./i18n.js";
 import {
-  icon, attach, workspace, repoOf, repoAt, bus, bump, sideState, clip, openTab, activeTab, iconButton, viewTitle, relativeTime, isDark, BLUE } from "./common.js";
+  icon, attach, workspace, repoOf, repoAt, bus, bump, sideState, clip, openTab, activeTab, iconButton, viewTitle, relativeTime, isDark, BLUE, PANEL_BORDER } from "./common.js";
 import { pick } from "./actions.js";
 import { JQ, stateOf, isGoing, summary, seconds, readLog } from "./ci-model.js";
 
@@ -211,7 +211,7 @@ export class Ci {
     const ci = r ? ciOf(r) : null, tab = ws?.space ? activeTab(ws.space) : null;
     this.shown = tab?.kind === "log" ? tab.job : null;
     const web = ci?.runs?.[0]?.url.replace(/\/runs\/.*$/, "");
-    const root = v_flex().id("vsc-ci").size_full().min_h(0).bg(t.chrome).text_color(t.foreground)
+    const root = v_flex().id("vsc-ci").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .child(viewTitle(t, "GITHUB ACTIONS", r ? [
         ...(web ? [this.link(t, "ci-web", web, 22)] : []),
         iconButton(t, "ci-refresh", "refresh", tr("Refresh"), () => { Object.assign(ci, { at: 0, workflowsAt: 0, asked: true }); bump(); }),

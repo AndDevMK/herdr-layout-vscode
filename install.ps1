@@ -1,4 +1,4 @@
-﻿# Installs the VSCode layout for Herdr on Windows: layouts\vscode.json and mods\vscode.
+﻿# Installs the VSCode layout for Herdr on Windows: layouts\vscode.json, mods\vscode and the JetBrains Darcula theme.
 # Herdr keeps its settings on Windows also when it runs through WSL, so this is the installer for both.
 # Run install.cmd, or: powershell -NoProfile -ExecutionPolicy Bypass -File install.ps1
 # Anything it replaces is kept in %LOCALAPPDATA%\herdr-vscode-backups\<time>\.
@@ -15,15 +15,18 @@ if (-not (Test-Path -LiteralPath $Herdr -PathType Container)) {
 }
 $Mods = Join-Path $Herdr 'mods'
 $Layouts = Join-Path $Herdr 'layouts'
-New-Item -ItemType Directory -Force -Path $Mods, $Layouts | Out-Null
+$Themes = Join-Path $Herdr 'themes'
+New-Item -ItemType Directory -Force -Path $Mods, $Layouts, $Themes | Out-Null
 $ModDst = Join-Path $Mods 'vscode'
 $LayoutDst = Join-Path $Layouts 'vscode.json'
+$ThemeDst = Join-Path $Themes 'jetbrains-darcula.json'
 
 # Keep what is replaced.
-if ((Test-Path -LiteralPath $ModDst) -or (Test-Path -LiteralPath $LayoutDst)) {
+if ((Test-Path -LiteralPath $ModDst) -or (Test-Path -LiteralPath $LayoutDst) -or (Test-Path -LiteralPath $ThemeDst)) {
   New-Item -ItemType Directory -Force -Path $Backup | Out-Null
   if (Test-Path -LiteralPath $ModDst) { Move-Item -LiteralPath $ModDst -Destination (Join-Path $Backup 'mod-vscode') }
   if (Test-Path -LiteralPath $LayoutDst) { Copy-Item -LiteralPath $LayoutDst -Destination (Join-Path $Backup 'vscode.json') }
+  if (Test-Path -LiteralPath $ThemeDst) { Copy-Item -LiteralPath $ThemeDst -Destination (Join-Path $Backup 'jetbrains-darcula.json') }
   Write-Host "The previous version is saved in $Backup"
 }
 
@@ -34,6 +37,7 @@ Copy-Item -LiteralPath (Join-Path $Src 'mods\vscode') -Destination $Tmp -Recurse
 Move-Item -LiteralPath $Tmp -Destination $ModDst
 
 Copy-Item -LiteralPath (Join-Path $Src 'layouts\vscode.json') -Destination $LayoutDst
+Copy-Item -LiteralPath (Join-Path $Src 'themes\jetbrains-darcula.json') -Destination $ThemeDst
 
 # What the panels run. With WSL they run in the distro, as on Linux.
 $Wsl = $null

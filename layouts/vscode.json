@@ -83,7 +83,7 @@
       "type": "row",
       "divider": {
         "width": 1,
-        "color": "border",
+        "color": "#00000000",
         "hover": "accent",
         "active": "accent"
       },
@@ -162,12 +162,12 @@
         {
           "id": "center",
           "type": "row",
-          "background": "background",
+          "background": "#555758",
           "children": [
             {
               "id": "main",
               "type": "block",
-              "background": "border",
+              "background": "background",
               "content": {
                 "tab": "active",
                 "pane": {
@@ -180,11 +180,11 @@
                   },
                   "background": "background",
                   "border": {
-                    "width": 1,
+                    "width": 0,
                     "color": "background"
                   },
                   "focus": {
-                    "width": 1,
+                    "width": 0,
                     "color": "accent"
                   },
                   "focus_lone": false,
@@ -219,6 +219,16 @@
             "color": "border",
             "hover": "accent",
             "active": "accent"
+          },
+          "padding": 1,
+          "corners": {
+            "radii": [
+              8,
+              8,
+              8,
+              8
+            ],
+            "outside": "chrome"
           }
         },
         {
@@ -284,8 +294,19 @@
                 }
               }
             }
-          ]
+          ],
+          "background": "chrome",
+          "border": {
+            "width": 1,
+            "color": "#555758"
+          },
+          "radius": 8
         }
+      ],
+      "gap": 8,
+      "padding": [
+        8,
+        8
       ]
     },
     {
@@ -305,5 +326,6 @@
   "link_handlers": [
     "vscode"
   ],
-  "toast": "vscode"
+  "toast": "vscode",
+  "theme": "jetbrains-darcula"
 }
