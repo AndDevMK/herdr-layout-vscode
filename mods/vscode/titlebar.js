@@ -3,7 +3,7 @@
 // window buttons. Choosing a tab shows its terminal in place of the editor.
 import { div, svg } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, run, openOverlay, theme, window, layout, settings } from "herdr";
+import { spaces, panes, run, openOverlay, theme, window, layout, settings, pickFolder, notify } from "herdr";
 import { tr } from "./i18n.js";
 import { icon, findNode, showTerminal, center, tabLabel, leadPane, attach, workspace, bus, ROOT } from "./common.js";
 import { perform } from "./actions.js";
@@ -46,6 +46,18 @@ export class Titlebar {
   look(cx) {
     const next = this.cut();
     if (next.join() !== this.hidden.join()) { this.hidden = next; cx.notify(); }
+  }
+
+  // The system's folder picker (this computer): the chosen folder becomes the new space's folder.
+  async newSpace() {
+    if (this.picking) return;
+    this.picking = true;
+    try {
+      const folder = await pickFolder();
+      if (folder) run("space.new", { folder });
+    } catch (e) {
+      notify({ title: "VSCode", body: String(e?.message ?? e), level: "error" });
+    } finally { this.picking = false; }
   }
 
   // The tabs at least partly out of view.
@@ -123,7 +135,14 @@ export class Titlebar {
       .hover((s) => s.bg(id === "tt-close-window" ? "#c42b1c" : t.hover).text_color(id === "tt-close-window" ? "#ffffff" : t.foreground))
       .tooltip(tip).on_mouse_down("left", stop).on_click(action).child(svg(`${ROOT}/icons/${glyph}.svg`).size(14));
 
-    return h_flex().id("vsc-titlebar").size_full().pl(8).pr(8).gap(6).items_center().bg(t.chrome)
+    // macOS keeps its window buttons over the layout at traffic_lights: start the tabs after them
+    // (the same 64 px past x that Herdr's own tab bar leaves).
+    const lights = layout()?.traffic_lights;
+    const left = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && lights
+      ? Math.max(8, (lights[0] + 64) / settings().zoom)
+      : 8;
+
+    return h_flex().id("vsc-titlebar").size_full().pl(left).pr(8).gap(6).items_center().bg(t.chrome)
       .on_window_mouse_move((e) => { if (e.pressed_button !== "left") this.pressed = null; })
       // The padding always leaves a place to drag the window by.
       .child(h_flex().flex_1().min_w(240).h_full().pr(24).gap(GAP).items_center()
@@ -135,6 +154,11 @@ export class Titlebar {
         .child(button("tt-new", "plus", tr("New tab (agent or terminal)"), () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
         .when(done > 0, (el) => el.child(chip("tt-finished", "check", tr("Finished {0}", done), tr("Viewed sessions marked “✓”: open or close"), () => openTabList(this.anchor, space.id, done)))))
       .child(h_flex().flex_none().h_full().gap(4).items_center()
+        .child(h_flex().id("tt-new-space").h(26).px(10).gap(5).flex_none().items_center().rounded_full().cursor_pointer().bg(t.hover)
+          .text_size(12).text_color(t.muted).hover((s) => s.bg(t.selected).text_color(t.foreground))
+          .tooltip(tr("New Space from Folder…")).accessibility_label(tr("New Space from Folder…"))
+          .on_mouse_down("left", stop).on_click(() => this.newSpace())
+          .child(icon("plus", 14)).child(tr("New Space")))
         .child(button("tt-sidebar", "panel-right", sidebar?.hidden ? tr("Show Right Sidebar (Ctrl+Shift+B)") : tr("Hide Right Sidebar (Ctrl+Shift+B)"), () => run("layout.toggle", { id: "sidebar" })))
         .when(Boolean(w?.buttons), (el) => el.child(h_flex().ml(10).gap(8).flex_none()
           .child(caption("tt-min", "win-min", tr("Minimize"), () => run("window.minimize")))

@@ -15,19 +15,30 @@ const ROW = 22, INDENT = 8, PAD = 4, MAX_ROWS = 3000;
 export class Explorer {
   constructor(view, cx) {
     this.view = view;
+    this.rootClosed = false;
+    this.scroll = ScrollHandle.new();
+    this.reset();
+    attach(this, view, cx);
+  }
+
+  // Forget the shown tree: no workspace, or another one. Reloads still in flight for the old
+  // key see this.key changed and drop their results.
+  reset() {
+    this.key = null;
+    this.root = null;
+    this.on = null;
     this.lists = new Map();
     this.open = new Set();
-    this.key = null;
     this.selected = null;
-    this.rootClosed = false;
+    this.error = null;
     this.loadedAt = 0;
-    this.scroll = ScrollHandle.new();
-    attach(this, view, cx);
+    this.revealed = null;
+    this.loading = false;
   }
 
   // Reload only the folders whose entries changed (an agent may write files all the time).
   tick(cx) {
-    if (!this.root || this.loading) return;
+    if (!this.ws?.space || !this.root || this.loading) return;
     const r = repoOf(this.ws), fs = r?.fs ?? 0, now = Date.now();
     const watched = Boolean(r?.watch && !r.watchBroken);
     if (now - this.loadedAt > (watched ? 60000 : 8000)) { this.fsSeen = fs; this.reload(cx); return; }
@@ -52,10 +63,10 @@ export class Explorer {
   persist() { if (!checking()) localStorage.setItem(this.storeKey(), JSON.stringify([...this.open].slice(0, 400))); }
 
   visit(ws, cx) {
+    this.reset();
     this.key = JSON.stringify([ws.on, ws.root]);
     this.root = ws.root; this.on = ws.on;
-    this.lists = new Map(); this.open = this.restore(); this.error = null; this.loadedAt = 0; this.selected = null;
-    this.revealed = null;
+    this.open = this.restore();
     this.reload(cx);
   }
 
@@ -204,7 +215,11 @@ export class Explorer {
     this.seen = bus.v;
     const ws = this.ws = workspace(cx);
     const t = theme();
-    if (ws?.root && JSON.stringify([ws.on, ws.root]) !== this.key) this.visit(ws, cx);
+    // A new root (another space, or one still resolving) replaces the tree; no root at all
+    // clears it, so the old project never stays on screen.
+    const key = ws?.root ? JSON.stringify([ws.on, ws.root]) : null;
+    if (key && key !== this.key) this.visit(ws, cx);
+    else if (!key && this.key !== null) this.reset();
     const args = { root: ws?.root ?? null, on: ws?.on ?? null, space: ws?.space ?? null };
 
     // Requests from other parts: reveal a new file, refresh after a delete.
@@ -225,7 +240,7 @@ export class Explorer {
     }
 
     const deco = decorations(repoOf(ws)?.status);
-    const rows = this.rootClosed || !this.root ? [] : this.rows("", 0, []);
+    const rows = this.rootClosed || !this.root || !key || this.error ? [] : this.rows("", 0, []);
     this.flat = rows;
     if (this.scrollTo) {
       const i = rows.findIndex((r) => r.path === this.scrollTo);
@@ -233,7 +248,7 @@ export class Explorer {
     }
     const rootName = ws?.root ? baseName(ws.root) : "";
     const ctx = { active: activePath, args };
-    const note = !ws ? tr("No active space") : !ws.root ? tr("Looking up the folder…") : this.error ? this.error
+    const note = !ws ? tr("No active space") : !ws.cwd ? tr("No open folder") : !ws.root ? tr("Looking up the folder…") : this.error ? this.error
       : !this.lists.has("") ? tr("Loading…") : !rows.length && !this.rootClosed ? tr("The folder is empty") : null;
 
     return v_flex().id("vsc-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
@@ -241,16 +256,15 @@ export class Explorer {
         iconButton(t, "ex-quick", "search", tr("Go to File…"), () => perform("editor.quickOpen", args)),
         iconButton(t, "ex-more", "ellipsis", tr("More…"), () => ws?.root && openMenu("explorer", args)),
       ]))
-      .child(h_flex().id("ex-root").h(22).flex_none().pl(2).pr(6).gap(1).items_center().cursor_pointer()
+      .when(Boolean(ws?.root), (el) => el.child(h_flex().id("ex-root").h(22).flex_none().pl(2).pr(6).gap(1).items_center().cursor_pointer()
         .on_click((_e, cx) => { this.rootClosed = !this.rootClosed; cx.notify(); })
         .child(icon(this.rootClosed ? "chevron-right" : "chevron-down", 16).text_color(t.foreground))
         .when(Boolean(rootName), (el) => el.child(div().mr(3).flex_none().child(folderIcon(rootName, !this.rootClosed, 16, true))))
         .child(div().flex_1().min_w(0).truncate().text_size(11).font_bold().child(rootName.toUpperCase()))
-        .when(Boolean(ws?.root), (el) => el
-          .child(iconButton(t, "ex-new-file", "new-file", tr("New File…"), () => perform("fs.newFileAsk", { ...args, dir: this.targetDir() }), { size: 20, iconSize: 15 }))
-          .child(iconButton(t, "ex-new-folder", "folder-plus", tr("New Folder…"), () => perform("fs.newFolderAsk", { ...args, dir: this.targetDir() }), { size: 20, iconSize: 15 }))
-          .child(iconButton(t, "ex-refresh", "refresh", tr("Refresh"), (_e, cx) => { this.reload(cx); markDirty(repoOf(ws)); }, { size: 20, iconSize: 15 }))
-          .child(iconButton(t, "ex-collapse", "collapse-all", tr("Collapse All Folders"), (_e, cx) => { this.open.clear(); this.persist(); cx.notify(); }, { size: 20, iconSize: 15 }))))
+        .child(iconButton(t, "ex-new-file", "new-file", tr("New File…"), () => perform("fs.newFileAsk", { ...args, dir: this.targetDir() }), { size: 20, iconSize: 15 }))
+        .child(iconButton(t, "ex-new-folder", "folder-plus", tr("New Folder…"), () => perform("fs.newFolderAsk", { ...args, dir: this.targetDir() }), { size: 20, iconSize: 15 }))
+        .child(iconButton(t, "ex-refresh", "refresh", tr("Refresh"), (_e, cx) => { this.reload(cx); markDirty(repoOf(ws)); }, { size: 20, iconSize: 15 }))
+        .child(iconButton(t, "ex-collapse", "collapse-all", tr("Collapse All Folders"), (_e, cx) => { this.open.clear(); this.persist(); cx.notify(); }, { size: 20, iconSize: 15 }))))
       .child(div().flex_1().min_h(0).relative()
         .child(v_flex().id("vsc-tree").size_full().overflow_y_scroll().track_scroll(this.scroll)
           .children(rows.map((row) => this.row(row, t, deco, ctx)))
