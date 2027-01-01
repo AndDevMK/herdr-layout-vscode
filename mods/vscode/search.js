@@ -156,7 +156,7 @@ export class Search {
   fileRow(t, f) {
     const closed = this.closed.has(f.rel);
     const n = f.matches.reduce((s, m) => s + Math.max(1, m.ranges.length), 0);
-    return h_flex().h(ROW).w_full().pl(4).pr(8).gap(4).items_center().cursor_pointer().text_size(13)
+    return h_flex().h(ROW).w_full().pl(4).pr(18).gap(4).items_center().cursor_pointer().text_size(13)
       .hover((s) => s.bg(t.hover))
       .child(icon(closed ? "chevron-right" : "chevron-down", 16).text_color(t.muted))
       .child(fileIcon(baseName(f.rel), 16))
@@ -172,14 +172,15 @@ export class Search {
     const hit = m.text.slice(s, e), after = m.text.slice(e, e + 200);
     const replace = this.showReplace ? this.inputs.replace.value() : null;
     const hl = isDark() ? "#ea5c0055" : "#ea5c0040";
-    return h_flex().h(ROW).w_full().pl(38).pr(8).items_center().cursor_pointer().text_size(13).overflow_x_hidden()
+    return h_flex().h(ROW).w_full().pl(38).pr(18).items_center().cursor_pointer().text_size(13)
       .hover((st) => st.bg(t.hover))
-      .child(div().flex_none().whitespace_nowrap().text_color(t.muted).child(before))
-      .when(Boolean(hit) && replace === null, (el) => el.child(div().flex_none().whitespace_nowrap().bg(hl).rounded(2).child(hit)))
-      .when(Boolean(hit) && replace !== null, (el) => el
-        .child(div().flex_none().whitespace_nowrap().bg(isDark() ? "#f8514933" : "#f8514922").line_through().child(hit))
-        .child(div().flex_none().whitespace_nowrap().bg(isDark() ? "#2ea04333" : "#2ea04322").child(replace)))
-      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(after));
+      .child(h_flex().flex_1().min_w(0).items_center().overflow_x_hidden()
+        .child(div().flex_initial().min_w(0).truncate().text_color(t.muted).child(before))
+        .when(Boolean(hit) && replace === null, (el) => el.child(div().flex_none().whitespace_nowrap().bg(hl).rounded(2).child(hit)))
+        .when(Boolean(hit) && replace !== null, (el) => el
+          .child(div().flex_none().whitespace_nowrap().bg(isDark() ? "#f8514933" : "#f8514922").line_through().child(hit))
+          .child(div().flex_none().whitespace_nowrap().bg(isDark() ? "#2ea04333" : "#2ea04322").child(replace)))
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(after)));
   }
 
   replaceIn(files) {

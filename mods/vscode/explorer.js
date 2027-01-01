@@ -188,7 +188,7 @@ export class Explorer {
     const selected = this.selected === row.path, current = ctx.active === abs;
     const guides = [];
     for (let d = 0; d < row.depth; d++) guides.push(div().absolute().top(0).bottom(0).left(PAD + d * INDENT + 8).w(1).bg(t.border).opacity(0.7));
-    return h_flex().id(`ex-${row.path}`).h(ROW).flex_none().w_full().relative().items_center().pr(10).cursor_pointer().text_size(13)
+    return h_flex().id(`ex-${row.path}`).h(ROW).flex_none().w_full().relative().items_center().pr(18).cursor_pointer().text_size(13)
       .when(selected, (el) => el.bg(t.selected))
       .when(!selected && current, (el) => el.bg(t.hover))
       .when(!selected, (el) => el.hover((s) => s.bg(t.hover)))
