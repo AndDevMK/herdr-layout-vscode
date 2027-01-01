@@ -596,12 +596,13 @@ export function language(name) {
   return { id: LANGS[ext] ?? (ext || "text"), name: LANG_NAMES[ext] ?? (ext ? ext.toUpperCase() : "Plain Text"), ext };
 }
 
-// VSCode's Dark+/Light+ token colors.
+// Token colors: JetBrains Darcula (the VS Code extension the layout theme comes from) when dark;
+// VSCode Light+ otherwise.
 export function syntaxColors() {
   return isDark()
-    ? { keyword: "#569cd6", string: "#ce9178", comment: "#6a9955", function: "#dcdcaa", type: "#4ec9b0", number: "#b5cea8",
-        constant: "#4fc1ff", variable: "#9cdcfe", operator: "#d4d4d4", punctuation: "#d4d4d4", boolean: "#569cd6", "string.escape": "#d7ba7d",
-        heading: "#569cd6", strong: "#569cd6", code: "#ce9178", quote: "#6a9955", list: "#6796e6", link: "#4daafc" }
+    ? { keyword: "#cc7832", string: "#6a8759", comment: "#808080", function: "#ffc66d", type: "#9876aa", number: "#6897bb",
+        constant: "#cc7832", variable: "#a9b7c6", operator: "#abb2bf", punctuation: "#cc7832", boolean: "#cc7832", "string.escape": "#cc7832",
+        heading: "#9876aa", strong: "#cc7832", emphasis: "#cc7832", code: "#6a8759", quote: "#6a8759", list: "#e06c75", link: "#287bde" }
     : { keyword: "#0000ff", string: "#a31515", comment: "#008000", function: "#795e26", type: "#267f99", number: "#098658",
         constant: "#0070c1", variable: "#001080", operator: "#000000", punctuation: "#000000", boolean: "#0000ff", "string.escape": "#ee0000",
         heading: "#800000", strong: "#000080", code: "#a31515", quote: "#008000", list: "#0451a5", link: "#0451a5" };
