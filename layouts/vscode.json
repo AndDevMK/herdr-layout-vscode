@@ -146,12 +146,12 @@
         {
           "id": "center",
           "type": "row",
-          "background": "#555758",
+          "gap": 8,
           "children": [
             {
               "id": "main",
               "type": "block",
-              "background": "background",
+              "background": "chrome",
               "content": {
                 "tab": "active",
                 "pane": {
@@ -164,16 +164,25 @@
                   },
                   "background": "background",
                   "border": {
-                    "width": 0,
-                    "color": "background"
+                    "width": 1,
+                    "color": "#555758"
                   },
                   "focus": {
-                    "width": 0,
-                    "color": "accent"
+                    "width": 1,
+                    "color": "#555758"
+                  },
+                  "corners": {
+                    "radii": [
+                      8,
+                      8,
+                      8,
+                      8
+                    ],
+                    "outside": "chrome"
                   },
                   "focus_lone": false,
                   "veil": 0.15000000596046448,
-                  "gap": 1,
+                  "gap": 0,
                   "lone": true
                 }
               },
@@ -184,13 +193,28 @@
             },
             {
               "id": "editor",
-              "type": "block",
-              "content": {
-                "mod": "vscode",
-                "props": {
-                  "part": "editor"
-                }
+              "type": "column",
+              "corners": {
+                "radii": [
+                  8,
+                  8,
+                  8,
+                  8
+                ],
+                "outside": "chrome"
               },
+              "children": [
+                {
+                  "id": "editor-pane",
+                  "type": "block",
+                  "content": {
+                    "mod": "vscode",
+                    "props": {
+                      "part": "editor"
+                    }
+                  }
+                }
+              ],
               "size": {
                 "weight": 1
               },
@@ -200,19 +224,9 @@
           ],
           "divider": {
             "width": 1,
-            "color": "border",
+            "color": "#00000000",
             "hover": "accent",
             "active": "accent"
-          },
-          "padding": 1,
-          "corners": {
-            "radii": [
-              8,
-              8,
-              8,
-              8
-            ],
-            "outside": "chrome"
           }
         },
         {

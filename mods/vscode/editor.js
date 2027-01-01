@@ -8,7 +8,7 @@ import { tr } from "./i18n.js";
 import {
   icon, attach, workspace, repoOf, repoAt, bus, bump, baseName, relPath, joinPath, fileIcon, language, syntaxColors,
   spaceEditors, setSpaceEditors, allEditors, showTerminal, showEditor, hideEditor, center, agentName, iconButton, poked, markDirty, READ,
-  gitColor, decorations, clip, openFile, isDark, BLUE, relativeTime, changedSince, pruneEditors, activeTab, under,
+  gitColor, decorations, clip, openFile, isDark, BLUE, PANEL_BORDER, relativeTime, changedSince, pruneEditors, activeTab, under,
   either, powershell, psQuote, winPath } from "./common.js";
 import { openMenu, perform, openDiff } from "./actions.js";
 import { fileLines, diffLines, lineSpan } from "./remark.js";
@@ -1219,6 +1219,7 @@ export class EditorPart {
     }
 
     const root = v_flex().id("vsc-editor").size_full().min_h(0).bg(t.background).text_color(t.foreground).relative()
+      .rounded(8).border_1().border_color(PANEL_BORDER)
       .on_window_mouse_up("left", (_e, cx) => { if (this.tabDrag || this.tabDrop) { this.tabDrag = null; this.tabDrop = null; cx.notify(); } })
       .key_context("VscEditor")
       .on_action("vscode::Save", (_e, cx) => doc && this.save(doc, cx))
