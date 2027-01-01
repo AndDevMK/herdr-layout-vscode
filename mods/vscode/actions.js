@@ -601,6 +601,10 @@ export function menuItems(menu, a) {
       I("Commit", "git.commit", { mode: "smart" }), I("Commit (Amend)", "git.commit", { mode: "amend" }),
       I("Commit & Push", "git.commit", { mode: "smart", then: "push" }), I("Commit & Sync", "git.commit", { mode: "smart", then: "sync" }),
     ];
+    case "md-mode": return [
+      I(tr("Text Editor"), "editor.cmd", { cmd: "md-source" }, { checked: !a.preview }),
+      I(tr("Markdown Preview"), "editor.cmd", { cmd: "md-preview" }, { checked: a.preview }),
+    ];
     case "explorer-item": {
       const dir = a.dir ? a.path : dirName(a.path);
       return [

@@ -273,6 +273,7 @@ export class EditorPart {
   makeState(doc, text) {
     const log = doc.tab.kind === "log";
     const lang = language(log ? "log.txt" : baseName(doc.tab.path));
+    const mdFile = doc.tab.kind === "file" && lang.id === "markdown";
     const indent = detectIndent(text);
     const big = text.length > 700000, readonly = log || Boolean(doc.tab.on) || big;
     const s = settings(), wraps = wrapsByDefault(log ? "log.txt" : baseName(doc.tab.path));
@@ -283,7 +284,7 @@ export class EditorPart {
     });
     Object.assign(doc, {
       state, disk: text, base: state.value(), liveText: text, lang, indent, eol: text.includes("\r\n") ? "CRLF" : "LF",
-      wrap: wraps, readonly, big, preview: false, dirty: false,
+      wrap: wraps, readonly, big, preview: mdFile, dirty: false,
       tocSrc: null, tocData: null, tocHeights: null, tocGaps: null, tocView: null, tocScrollTop: 0, tocFlash: null, tocFlashN: 0,
       tocOpen: false, tocCollapsed: new Set(), tocScrollRow: null, tocThumb: null,
     });
@@ -470,6 +471,14 @@ export class EditorPart {
           if (doc.preview) { doc.tocScrollRow = null; doc.tocFlash = null; }
           cx.notify();
         } return;
+      case "md-source":
+        if (doc?.tab.kind === "file" && doc.lang?.id === "markdown" && doc.preview) { doc.preview = false; cx.notify(); }
+        return;
+      case "md-preview":
+        if (doc?.tab.kind === "file" && doc.lang?.id === "markdown" && !doc.preview) {
+          doc.preview = true; doc.tocScrollRow = null; doc.tocFlash = null; cx.notify();
+        }
+        return;
       case "pin": return this.pin(id);
       case "remark": return this.openRemark(cx);
       case "remark-to": this.remarkTo = id; this.remarkInput?.focus(); cx.notify(); return;
@@ -992,7 +1001,18 @@ export class EditorPart {
     return decorations(r.status).files.get(relPath(r.root, abs)) ?? null;
   }
 
-  crumbs(t, tab) {
+  mdModeButton(t, tab, doc, cx) {
+    const preview = Boolean(doc?.preview);
+    return h_flex().id("ed-md-mode").flex_none().h(20).px(8).gap(4).items_center().rounded(4).cursor_pointer()
+      .text_color(t.foreground).text_size(12).opacity(0.85)
+      .hover((s) => s.bg(t.hover).opacity(1))
+      .tooltip(tr("Change Editor Mode")).accessibility_label(tr("Change Editor Mode"))
+      .on_click((_e, cx) => openMenu("md-mode", { id: tab.id, preview, root: tab.root, on: tab.on, space: this.space }, "pointer", 200))
+      .child(tr(preview ? "Markdown Preview" : "Text Editor"))
+      .child(icon("chevron-down", 12));
+  }
+
+  crumbs(t, tab, doc, cx) {
     const root = tab.root ?? "";
     if (tab.kind === "log") return h_flex().id("ed-crumbs").h(22).flex_none().px(16).gap(3).items_center().text_size(12.5).overflow_x_hidden().bg(t.background)
       .child(icon("github-actions", 14).text_color(BLUE)).child(div().flex_none().text_color(t.muted).child(tab.about))
@@ -1008,17 +1028,19 @@ export class EditorPart {
         .when(last && tab.kind === "file", (el) => el.child(fileIcon(p, 14)))
         .child(p));
     });
-    return h_flex().id("ed-crumbs").h(22).flex_none().px(16).gap(3).items_center().text_size(12.5).overflow_x_hidden().bg(t.background)
+    const mdFile = tab.kind === "file" && doc?.lang?.id === "markdown";
+    const left = h_flex().flex_1().min_w(0).gap(3).items_center().overflow_x_hidden()
       .when(tab.kind === "commit", (el) => el.child(icon("commit", 14).text_color(BLUE)).child(div().text_color(t.muted).child(tab.range ? `${tab.title} · ${tab.parent.slice(0, 7)} ↔ ${tab.hash.slice(0, 7)}` : tr("Commit {0}", tab.hash?.slice(0, 10)))))
       .when(tab.kind !== "commit", (el) => el.children(items))
       .when(tab.kind === "diff", (el) => el.child(div().ml(6).text_color(t.dim).child(tab.hash ? `· ${tab.parent ? tab.parent.slice(0, 7) : "∅"} ↔ ${tab.hash.slice(0, 7)}` : tab.staged ? "· HEAD ↔ Index" : tab.untracked ? tr("· new file") : "· Index ↔ Working Tree")));
+    return h_flex().id("ed-crumbs").h(22).flex_none().pl(16).pr(mdFile ? 8 : 16).gap(3).items_center().text_size(12.5).bg(t.background)
+      .child(left)
+      .when(mdFile, (el) => el.child(this.mdModeButton(t, tab, doc, cx)));
   }
 
   actions(t, tab, doc) {
     const a = { root: tab?.root, on: tab?.on, space: this.space };
     const out = [];
-    if (tab?.kind === "file" && doc?.lang?.id === "markdown")
-      out.push(iconButton(t, "ed-preview", doc.preview ? "code" : "preview", doc.preview ? tr("Show Source (Ctrl+Shift+V)") : tr("Preview Markdown (Ctrl+Shift+V)"), (_e, cx) => this.command("preview", tab.id, cx), { active: doc.preview }));
     if (tab?.kind === "file" && isSvg(doc))
       out.push(iconButton(t, "ed-preview", doc.preview ? "code" : "preview", doc.preview ? tr("Show Source (Ctrl+Shift+V)") : tr("Preview SVG (Ctrl+Shift+V)"), (_e, cx) => this.command("preview", tab.id, cx), { active: doc.preview }));
     if (tab?.kind === "log") out.push(iconButton(t, "ed-web", "globe", tr("Open on GitHub"), (_e, cx) => cx.open_url(tab.url)));
@@ -1233,7 +1255,7 @@ export class EditorPart {
           .child(h_flex().id("ed-tab-row").absolute().left(-tabX).top(0).h_full().items_center()
             .children(state.tabs.map((x, i) => this.tabItem(t, x, x.id === tab.id, i)))))
         .child(h_flex().h_full().flex_none().px(6).gap(2).items_center().border_b(1).border_color(t.border).children(this.actions(t, tab, doc))))
-      .child(this.crumbs(t, tab))
+      .child(this.crumbs(t, tab, doc, cx))
       .when(Boolean(bar), (el) => el.child(bar))
       .child(body)
       .when(this.remark?.id === tab.id, (el) => el.child(this.remarkBar(t, tab)))
