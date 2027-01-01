@@ -1,5 +1,5 @@
-// Source Control: branch and sync, the commit box and button, Merge / Staged / Changes groups
-// with stage, unstage, discard and diffs, and the commit graph (graph.js).
+// Source Control: the collapsible Changes section with the commit box and button, Merge / Staged /
+// Changes groups with stage, unstage, discard and diffs, and the commit graph (graph.js).
 import { div } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea } from "gpui-base";
 import { theme, checking } from "herdr";
@@ -95,28 +95,28 @@ export class Scm {
         ? iconButton(t, `fu-${id}`, "minus", "Unstage", () => perform("git.unstage", { ...a, paths: a.paths }), { size: 20, iconSize: 15 })
         : iconButton(t, `fs-${id}`, "plus", group === "merge" ? tr("Mark as Resolved (Stage)") : "Stage", () => perform("git.stage", { ...a, paths: a.paths }), { size: 20, iconSize: 15 }));
     }
-    return h_flex().id(`fold-${id}`).h(GROW).flex_none().relative().w_full().items_center().pl(PAD + row.depth * INDENT).pr(8).gap(4).cursor_pointer().text_size(13)
+    return h_flex().id(`fold-${id}`).h(GROW).flex_none().relative().w_full().items_center().pl(PAD + row.depth * INDENT).pr(18).gap(4).cursor_pointer().text_size(13)
       .hover((s) => s.bg(t.hover))
       .on_hover((h, cx) => { this.hover = h ? `d:${id}` : this.hover === `d:${id}` ? null : this.hover; cx.notify(); })
       .on_click((_e, cx) => this.toggleDir(id, cx))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu("scm-folder", a); })
       .children(this.guides(t, row.depth))
       .child(div().w(14).h(GROW).flex_none().flex().items_center().justify_center().child(icon(row.closed ? "chevron-right" : "chevron-down", 14).text_color(t.muted)))
-      .child(div().flex_1().min_w(0).truncate().text_color(color).child(row.label))
+      .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(row.label))
       .children(acts)
       .child(div().w(14).flex_none().flex().justify_end().child(div().size(6).rounded_full().bg(color)));
   }
 
-  groupHeader(t, id, title, count, actions) {
+  groupHeader(t, id, title, count, actions = [], alwaysActions = false, padRight = 18) {
     const closed = this.closedGroups.has(id), hover = this.hover === `g:${id}`;
-    return h_flex().id(`grp-${id}`).h(GROW).flex_none().pl(4).pr(8).gap(2).items_center().cursor_pointer().text_size(12.5)
+    return h_flex().id(`grp-${id}`).h(GROW).flex_none().pl(4).pr(padRight).gap(2).items_center().cursor_pointer().text_size(12.5)
       .hover((s) => s.bg(t.hover))
       .on_hover((h, cx) => { this.hover = h ? `g:${id}` : this.hover === `g:${id}` ? null : this.hover; cx.notify(); })
       .on_click((_e, cx) => { closed ? this.closedGroups.delete(id) : this.closedGroups.add(id); cx.notify(); })
       .child(icon(closed ? "chevron-right" : "chevron-down", 16).text_color(t.foreground))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(title))
-      .when(hover, (el) => el.children(actions))
-      .child(div().ml(4).child(badge(t, count, t.raised).text_color(t.foreground)));
+      .when(actions.length > 0 && (alwaysActions || hover), (el) => el.children(actions))
+      .when(count != null, (el) => el.child(div().ml(4).child(badge(t, count, t.raised).text_color(t.foreground))));
   }
 
   fileRow(t, f, group, depth = 0, tree = false) {
@@ -136,7 +136,7 @@ export class Scm {
     }
     const current = this.activeDiff === `${staged ? "i" : "w"}:${a.path}`;
     const label = div().flex_none().max_w(200).truncate().text_color(letter === "D" ? t.muted : t.foreground).when(letter === "D", (el) => el.line_through()).child(name);
-    return h_flex().id(`file-${id}`).h(GROW).flex_none().relative().w_full().pl(tree ? PAD + depth * INDENT + CHEV : 22).pr(8).gap(6).items_center().cursor_pointer().text_size(13)
+    return h_flex().id(`file-${id}`).h(GROW).flex_none().relative().w_full().pl(tree ? PAD + depth * INDENT + CHEV : 22).pr(18).gap(6).items_center().cursor_pointer().text_size(13)
       .when(current, (el) => el.bg(t.selected))
       .when(!current, (el) => el.hover((s) => s.bg(t.hover)))
       .on_hover((h, cx) => { this.hover = h ? id : this.hover === id ? null : this.hover; cx.notify(); })
@@ -163,11 +163,7 @@ export class Scm {
     if (focusPoke && focusPoke.n !== this.focusSeen) { this.focusSeen = focusPoke.n; cx.timer.after(60, () => this.input.focus()); }
 
     const busy = ops.size > 0;
-    const header = viewTitle(t, "SOURCE CONTROL", r ? [
-      iconButton(t, "scm-commit", "check", "Commit (Ctrl+Enter)", () => this.commit({ mode: "smart" })),
-      iconButton(t, "scm-refresh", "refresh", tr("Refresh"), () => markDirty(r)),
-      iconButton(t, "scm-more", "ellipsis", tr("More… (all Git commands)"), () => openMenu("scm", this.args(), "pointer", 260)),
-    ] : []);
+    const header = viewTitle(t, "SOURCE CONTROL");
     const root = v_flex().id("vsc-scm").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .on_size_change((size, cx) => { this.size = size; })
       .child(header)
@@ -186,22 +182,6 @@ export class Scm {
     const staged = st.files.filter((f) => !f.conflict && !f.untracked && f.x !== ".");
     const changes = st.files.filter((f) => !f.conflict && (f.untracked || f.y !== "."));
     const any = st.files.length > 0;
-    const branchLabel = st.branch ?? (st.oid ? `detached ${st.oid.slice(0, 8)}` : tr("no commits"));
-
-    // Branch and sync.
-    const branchRow = h_flex().h(26).flex_none().px(12).gap(6).items_center().text_size(12.5)
-      .child(h_flex().id("scm-branch").min_w(0).h(22).px(6).gap(5).items_center().rounded(4).cursor_pointer().hover((s) => s.bg(t.hover))
-        .tooltip(tr("Switch branch…")).on_click(() => perform("git.checkoutPick", this.args()))
-        .child(icon("git-branch", 14).text_color(t.muted))
-        .child(div().min_w(0).truncate().font_medium().child(branchLabel))
-        .child(icon("chevron-down", 12).text_color(t.dim)))
-      .child(div().flex_1())
-      .when(Boolean(st.upstream), (el) => el.child(h_flex().id("scm-sync").h(22).px(6).gap(3).items_center().rounded(4).cursor_pointer().text_color(t.muted)
-        .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tr("Sync with {0}: pull ↓{1}, push ↑{2}", st.upstream, st.behind, st.ahead))
-        .on_click(() => perform("git.sync", this.args()))
-        .child(busy ? icon("spinner", 13).spin(900) : icon("refresh", 13))
-        .child(div().text_size(12).child(`${st.behind}↓ ${st.ahead}↑`))))
-      .when(!st.upstream && Boolean(st.branch), (el) => el.child(iconButton(t, "scm-publish", "cloud-upload", "Publish Branch", () => perform("git.publish", this.args()))));
 
     // The commit box and its button; with nothing to commit the button syncs or publishes.
     const box = div().id("scm-box").mx(12).mt(4).px(6).py(4).rounded(3).border_1().border_color(this.typing ? BLUE : t.input).bg(t.background).cursor_text()
@@ -262,15 +242,22 @@ export class Scm {
     const act = activeTab(ws.space);
     this.activeDiff = act?.kind === "diff" && !act.hash ? `${act.staged ? "i" : "w"}:${act.path}` : null;
 
+    const open = !this.closedGroups.has("repo");
+    const repoActions = [
+      iconButton(t, "scm-commit", "check", "Commit (Ctrl+Enter)", () => this.commit({ mode: "smart" })),
+      iconButton(t, "scm-refresh", "refresh", tr("Refresh"), () => markDirty(r)),
+      iconButton(t, "scm-more", "ellipsis", tr("More… (all Git commands)"), () => openMenu("scm", this.args(), "pointer", 260)),
+    ];
     return root
       .on_window_mouse_move((e, cx) => this.graph.dragMove(e, cx))
       .on_window_mouse_up("left", () => this.graph.dragEnd())
-      .child(branchRow)
-      .child(box)
-      .child(button)
-      .when(Boolean(banner), (el) => el.child(banner))
-      .child(div().h(8).flex_none())
-      .child(v_flex().id("scm-list").flex_1().min_h(60).overflow_y_scrollbar().children(list))
+      .child(this.groupHeader(t, "repo", tr("Changes"), null, repoActions, true, 8))
+      .when(open, (el) => el
+        .child(box)
+        .child(button)
+        .when(Boolean(banner), (el) => el.child(banner))
+        .child(div().h(8).flex_none())
+        .child(v_flex().id("scm-list").flex_1().min_h(60).overflow_y_scrollbar().children(list)))
       .children(this.graph.view(t, r, this.size?.height ?? 600));
   }
 }

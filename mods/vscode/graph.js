@@ -246,7 +246,7 @@ export class Graph {
   }
 
   shell(t, key) {
-    return h_flex().id(`gr-${key}`).h(ROW).w_full().pr(8).gap(6).items_center().cursor_pointer().text_size(12.5)
+    return h_flex().id(`gr-${key}`).h(ROW).w_full().pl(12).pr(12).gap(6).items_center().cursor_pointer().text_size(12.5)
       .when(this.selected === key || this.shown === key, (el) => el.bg(t.selected))
       .when(this.selected !== key && this.shown !== key, (el) => el.hover((s) => s.bg(t.hover)));
   }
@@ -303,7 +303,7 @@ export class Graph {
     const b = row.file
       ? iconButton(t, "graph-row-open", "open-file", tr("Open File"), () => { const a = this.fileArgs(row); openFile(a, a.path); }, { size: 20, iconSize: 15 })
       : iconButton(t, "graph-row-open", "git-compare", tr("Open Changes"), () => this.showCommit(row.c), { size: 20, iconSize: 15 });
-    return div().absolute().top(h.top + 1).right(row.file ? 26 : 8).rounded(5).bg(t.raised).child(b);
+    return div().absolute().top(h.top + 1).right(row.file ? 30 : 12).rounded(5).bg(t.raised).child(b);
   }
 
   view(t, r, total) {

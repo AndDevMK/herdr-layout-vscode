@@ -566,6 +566,8 @@ export function menuItems(menu, a) {
         ...(r?.state === "cherry-pick" ? ["-", I("Abort Cherry-Pick", "git.cherryPickAbort", {}, { danger: true })] : []),
       ];
       return [
+        S("View", [I("View as Tree", "scm.view", { view: "tree" }, { checked: tree }), I("View as List", "scm.view", { view: "list" }, { checked: !tree })]),
+        "-",
         I("Pull", "git.pull"), I("Push", "git.push"), I("Sync", "git.sync"), I("Fetch", "git.fetch"),
         "-",
         I("Checkout to…", "git.checkoutPick"),
@@ -576,7 +578,6 @@ export function menuItems(menu, a) {
           "-", I("Undo Last Commit", "git.undoCommitAsk"),
         ]),
         S("Changes", [I("Stage All Changes", "git.stageAll"), I("Unstage All Changes", "git.unstageAll"), I("Discard All Changes…", "git.discardAllAsk", {}, { danger: true })]),
-        S("View", [I("View as Tree", "scm.view", { view: "tree" }, { checked: tree }), I("View as List", "scm.view", { view: "list" }, { checked: !tree })]),
         S("Pull, Push", [
           I("Sync", "git.sync"), "-", I("Pull", "git.pull"), I("Pull (Rebase)", "git.pullRebase"), "-",
           I("Push", "git.push"), I("Force Push…", "git.pushForceAsk", {}, { danger: true }), "-",
