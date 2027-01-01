@@ -2,7 +2,7 @@
 // editor that saves with Ctrl+S without overwriting what an agent wrote meanwhile, Markdown
 // preview, and read-only diff, commit and GitHub Actions log views.
 import { div, image } from "gpui-kit";
-import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
+import { v_flex, h_flex, Editor, EditorState, TextView, InputState, Input, Scrollbar, ScrollHandle, v_virtual_list, VirtualListScrollHandle } from "gpui-base";
 import { theme, settings, readTextFile, writeTextFile, focused, exec, checking, run, appHome, notify, agents, spaces } from "herdr";
 import { tr } from "./i18n.js";
 import {
@@ -13,6 +13,7 @@ import {
 import { openMenu, perform, openDiff } from "./actions.js";
 import { fileLines, diffLines, lineSpan } from "./remark.js";
 import { jobLog } from "./ci.js";
+import { parseToc, hiddenIndices, ancestorIndices } from "./toc.js";
 
 // Open documents by tab id. The status bar reads the active one's language and line endings.
 export const docs = new Map();
@@ -95,6 +96,33 @@ function imageBox(doc) {
 
 const isSvg = (doc) => doc?.lang?.ext === "svg";
 
+// The Markdown preview's table of contents: a floating panel over the preview's right edge and a
+// button in its top-right corner. The preview scrolls itself so a click can put the chosen heading
+// at the top, leaving room for the sidebar (and a small gap) while it is open.
+const TOC_W = 260, TOC_PAD_X = 40, TOC_PAD_TOP = 24, TOC_PAD_BOTTOM = 24, TOC_MARGIN = 16, TOC_MAX_W = 900;
+const TOC_MIN_THUMB = 24, TOC_THUMB_RIGHT = 2, TOC_THUMB_W = 8, TOC_EDGE = 20;
+const TOC_INSET_TOP = 12, TOC_INSET_RIGHT = 20, TOC_INSET_BOTTOM = 12;
+const TOC_CLEAR = "#00000000", TOC_FLASH = `${BLUE}40`;
+// Vertical spacing the Markdown view puts before a heading when the document is rendered at once, in
+// em of the preview text. Separate section views lose that outer spacing, so the wrappers add it
+// back: a heading after body text uses its own level's gap; consecutive headings keep only the
+// preceding heading's smaller bottom gap. Measured against TextView.markdown.
+const TOC_TOP_GAP = { 1: 1.97, 2: 2.12, 3: 1.56, 4: 1.38, 5: 1.29, 6: 1.2 };
+const TOC_HEAD_GAP = { 1: 0.85, 2: 0.79, 3: 0.675, 4: 0.6, 5: 0.55, 6: 0.5 };
+
+function tocGaps(data, textSize) {
+  const gaps = new Array(data.sections.length).fill(0);
+  for (let si = 1; si < data.sections.length; si++) {
+    const hi = data.sections[si].heading;
+    if (hi < 0) continue;
+    const entry = data.entries[hi];
+    const prev = hi > 0 ? data.entries[hi - 1] : null;
+    const em = prev?.headingOnly ? (TOC_HEAD_GAP[prev.level] ?? 0.6) : (TOC_TOP_GAP[entry.level] ?? 1.2);
+    gaps[si] = em * textSize;
+  }
+  return gaps;
+}
+
 const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
 
 // Numbered rows for a unified diff, with a header row per file for multi-file patches.
@@ -138,6 +166,8 @@ export class EditorPart {
     this.tabDrop = null;      // tab the pointer is over during a drag
     this.tabMovedAt = 0;      // when a drop happened: ignore the click that follows
     this.diffScroll = VirtualListScrollHandle.new();
+    this.tocScroll = ScrollHandle.new(); // the TOC list's own position
+    this.tocThumbDrag = null; // { doc, startY, startTop, range } while the preview's scrollbar is dragged
     this.picked = null; // rows picked in a diff: { id, a, b, dragging }
     this.remark = null; // the remark being written: { id, at: { path, from, to, removed, version } }
     this.remarkTo = null; // the agent chosen for it, else the nearest one
@@ -252,15 +282,20 @@ export class EditorPart {
       soft_wrap: wraps, tab_size: indent.size, hard_tabs: indent.tabs, syntax: syntaxColors(),
     });
     Object.assign(doc, {
-      state, disk: text, base: state.value(), lang, indent, eol: text.includes("\r\n") ? "CRLF" : "LF",
+      state, disk: text, base: state.value(), liveText: text, lang, indent, eol: text.includes("\r\n") ? "CRLF" : "LF",
       wrap: wraps, readonly, big, preview: false, dirty: false,
+      tocSrc: null, tocData: null, tocHeights: null, tocGaps: null, tocView: null, tocScrollTop: 0, tocFlash: null, tocFlashN: 0,
+      tocOpen: false, tocCollapsed: new Set(), tocScrollRow: null, tocThumb: null,
     });
     state.on("change", (_e, cx) => this.changed(doc, cx));
   }
 
   changed(doc, cx) {
-    if (doc.setting || !doc.state) return;
-    const text = doc.state.value(), dirty = text !== doc.base;
+    if (!doc.state) return;
+    const text = doc.state.value();
+    doc.liveText = text;
+    if (doc.setting) return;
+    const dirty = text !== doc.base;
     if (dirty) doc.draft = text;
     if (dirty && doc.tab.preview) this.pin(doc.tab.id);
     if (dirty !== doc.dirty) { doc.dirty = dirty; cx.notify(); }
@@ -294,6 +329,7 @@ export class EditorPart {
     doc.setting = true;
     doc.state.set_value(text);
     doc.setting = false;
+    doc.liveText = text;
     doc.disk = text;
     doc.base = doc.state.value();
     doc.dirty = false;
@@ -429,7 +465,11 @@ export class EditorPart {
       case "wrap": if (doc?.state) { doc.wrap = !doc.wrap; doc.state.set_soft_wrap(doc.wrap); cx.notify(); } return;
       case "preview":
         if (isSvg(doc)) return this.previewSvg(doc, cx);
-        if (doc?.lang?.id === "markdown") { doc.preview = !doc.preview; cx.notify(); } return;
+        if (doc?.lang?.id === "markdown") {
+          doc.preview = !doc.preview;
+          if (doc.preview) { doc.tocScrollRow = null; doc.tocFlash = null; }
+          cx.notify();
+        } return;
       case "pin": return this.pin(id);
       case "remark": return this.openRemark(cx);
       case "remark-to": this.remarkTo = id; this.remarkInput?.focus(); cx.notify(); return;
@@ -518,6 +558,265 @@ export class EditorPart {
       catch (e) { notify({ title: tr("SVG Preview"), body: String(e?.message ?? e) }); }
       cx.notify();
     });
+  }
+
+  // ------------------------------------------------------------ Markdown table of contents
+
+  // Parsed headings and sections for the preview, rebuilt only when the Markdown text changes.
+  tocData(doc) {
+    const text = doc.liveText ?? "";
+    if (doc.tocSrc !== text) {
+      doc.tocSrc = text;
+      doc.tocData = parseToc(text);
+      doc.tocHeights = new Array(doc.tocData.sections.length).fill(0);
+      doc.tocFlash = null;
+      doc.tocFlashN = (doc.tocFlashN ?? 0) + 1;
+      doc.tocScrollRow = null;
+      if (!doc.tocCollapsed) doc.tocCollapsed = new Set();
+      if (doc.tocCollapsed.size) {
+        const keys = new Set(doc.tocData.entries.map((entry) => entry.key));
+        for (const key of doc.tocCollapsed) if (!keys.has(key)) doc.tocCollapsed.delete(key);
+      }
+    }
+    return doc.tocData;
+  }
+
+  tocTotal(doc) {
+    let total = TOC_PAD_TOP + TOC_PAD_BOTTOM;
+    for (const h of doc.tocHeights ?? []) total += h || 0;
+    for (const g of doc.tocGaps ?? []) total += g || 0;
+    return total;
+  }
+
+  // The Y of every section's top inside the preview's content, gaps included.
+  tocTops(doc, data) {
+    const heights = doc.tocHeights ?? [], gaps = doc.tocGaps ?? [];
+    const tops = new Array(data.sections.length);
+    let y = TOC_PAD_TOP;
+    for (let s = 0; s < data.sections.length; s++) {
+      y += gaps[s] ?? 0;
+      tops[s] = y;
+      y += heights[s] ?? 0;
+    }
+    return tops;
+  }
+
+  tocMaxScroll(doc) {
+    return Math.max(0, this.tocTotal(doc) - (doc.tocView?.height ?? 0));
+  }
+
+  tocClamp(doc, y) {
+    return Math.min(this.tocMaxScroll(doc), Math.max(0, y));
+  }
+
+  tocSetScroll(doc, y, cx) {
+    const next = this.tocClamp(doc, y);
+    if (Math.abs(next - doc.tocScrollTop) < 0.01) return false;
+    doc.tocScrollTop = next;
+    cx.notify();
+    return true;
+  }
+
+  tocWheel(doc, e, cx) {
+    cx.stop_propagation();
+    const z = settings().zoom ?? 1;
+    const raw = e.delta_lines ? (e.delta_lines.y ?? 0) * 24 : (e.delta?.y ?? 0);
+    if (!raw) return;
+    this.tocSetScroll(doc, doc.tocScrollTop - raw / z, cx);
+  }
+
+  tocResize(doc, size, cx) {
+    const z = settings().zoom ?? 1;
+    const width = size.width / z, height = size.height / z;
+    const prev = doc.tocView;
+    doc.tocView = { width, height };
+    const clamped = this.tocClamp(doc, doc.tocScrollTop);
+    const moved = Math.abs(clamped - doc.tocScrollTop) > 0.01;
+    if (moved) doc.tocScrollTop = clamped;
+    if (!prev || moved || Math.abs(prev.width - width) > 0.5 || Math.abs(prev.height - height) > 0.5) cx.notify();
+  }
+
+  tocSectionSize(doc, data, index, size, cx) {
+    if (doc.tocData !== data || !doc.tocHeights) return;
+    const h = size.height / (settings().zoom ?? 1);
+    if (Math.abs((doc.tocHeights[index] ?? 0) - h) < 0.5) return;
+    doc.tocHeights[index] = h;
+    const clamped = this.tocClamp(doc, doc.tocScrollTop);
+    if (Math.abs(clamped - doc.tocScrollTop) > 0.01) doc.tocScrollTop = clamped;
+    cx.notify();
+  }
+
+  // The heading being read: the last one at or above the top margin, or the last one at the end.
+  tocActive(doc, data) {
+    const entries = data.entries;
+    if (!entries.length) return -1;
+    const heights = doc.tocHeights ?? [], top = doc.tocScrollTop;
+    // Before the first layout has measured every section, the first entry is the safe choice.
+    if (heights.length < data.sections.length || heights.some((h) => !(h > 0))) return 0;
+    const max = this.tocMaxScroll(doc);
+    if (max > 0 && top >= max - 1) return entries.length - 1;
+    const tops = this.tocTops(doc, data);
+    let active = 0;
+    for (let i = 0; i < entries.length; i++) {
+      if ((tops[entries[i].section] ?? TOC_PAD_TOP) - top <= TOC_MARGIN + 8) active = i;
+      else break;
+    }
+    return active;
+  }
+
+  tocJump(doc, index, cx) {
+    const data = doc.tocData, entry = data?.entries[index];
+    if (!entry) return;
+    const y = this.tocTops(doc, data)[entry.section] ?? TOC_PAD_TOP;
+    doc.tocScrollTop = this.tocClamp(doc, y - TOC_MARGIN);
+    const n = (doc.tocFlashN = (doc.tocFlashN ?? 0) + 1);
+    doc.tocFlash = index;
+    if (!checking()) cx.timer.after(900, (cx) => {
+      if (doc.tocFlashN === n && doc.tocFlash === index) { doc.tocFlash = null; cx.notify(); }
+    });
+    cx.notify();
+  }
+
+  tocToggleFold(doc, key, cx) {
+    if (!doc.tocCollapsed) doc.tocCollapsed = new Set();
+    if (doc.tocCollapsed.has(key)) doc.tocCollapsed.delete(key); else doc.tocCollapsed.add(key);
+    doc.tocScrollRow = null;
+    cx.notify();
+  }
+
+  tocThumbDown(doc, e, cx) {
+    const thumb = doc.tocThumb;
+    if (!thumb) return;
+    cx.stop_propagation();
+    this.tocThumbDrag = { doc, startY: e.position.y, startTop: doc.tocScrollTop, range: thumb.trackH - thumb.thumbH };
+    cx.notify();
+  }
+
+  tocThumbMove(e, cx) {
+    const drag = this.tocThumbDrag;
+    if (!drag) return;
+    if (e.pressed_button !== "left") { this.tocThumbDrag = null; cx.notify(); return; }
+    if (drag.range <= 0) return;
+    const doc = drag.doc, max = this.tocMaxScroll(doc), z = settings().zoom ?? 1;
+    const next = drag.startTop + ((e.position.y - drag.startY) / z) * (max / drag.range);
+    this.tocSetScroll(doc, next, cx);
+  }
+
+  markdownPreview(t, tab, doc, fontSize, cx) {
+    const data = this.tocData(doc);
+    const entries = data.entries;
+    const textSize = Math.max(13, fontSize * 0.85);
+    doc.tocGaps = tocGaps(data, textSize);
+    const collapsed = doc.tocCollapsed ?? (doc.tocCollapsed = new Set());
+    const hidden = hiddenIndices(entries, collapsed);
+    const open = Boolean(doc.tocOpen) && entries.length > 0;
+    const max = this.tocMaxScroll(doc);
+    if (doc.tocScrollTop > max) doc.tocScrollTop = max;
+    const active = this.tocActive(doc, data);
+    const ancestors = active >= 0 ? ancestorIndices(entries, active) : new Set();
+    const shownIndex = active >= 0 && hidden.has(active)
+      ? ([...ancestors].find((i) => !hidden.has(i)) ?? -1) : active;
+
+    const flash = doc.tocFlash;
+    const content = v_flex().id("ed-md-inner").absolute().top(-doc.tocScrollTop).left(0).right(0)
+      .pt(TOC_PAD_TOP).pb(TOC_PAD_BOTTOM).pl(TOC_PAD_X).pr(open ? TOC_W + TOC_INSET_RIGHT + 20 : TOC_PAD_X)
+      .child(v_flex().w_full().max_w(TOC_MAX_W).children(data.sections.map((sec, si) => {
+        let view = TextView.markdown(`ed-md-${tab.id}-${si}`, sec.md).selectable(true).text_size(textSize);
+        if (sec.heading >= 0 && flash === sec.heading && entries[sec.heading]) {
+          const entry = entries[sec.heading];
+          view = view.highlight_range(entry.localStart, entry.localEnd, TOC_FLASH);
+        }
+        return div().flex_none().w_full().pt(doc.tocGaps[si] ?? 0)
+          .child(div().w_full().on_size_change((sz, cx) => this.tocSectionSize(doc, data, si, sz, cx)).child(view));
+      })));
+
+    const total = this.tocTotal(doc), vh = doc.tocView?.height ?? 0;
+    let thumb = null;
+    if (vh > 0 && total > vh + 1) {
+      const trackH = Math.max(1, vh - 8);
+      const thumbH = Math.max(TOC_MIN_THUMB, Math.min(trackH, trackH * vh / total));
+      const maxScroll = total - vh;
+      const thumbTop = 4 + Math.max(0, Math.min(trackH - thumbH, (trackH - thumbH) * (doc.tocScrollTop / maxScroll)));
+      doc.tocThumb = { trackH, thumbH };
+      const dragging = this.tocThumbDrag?.doc === doc;
+      thumb = div().id("ed-md-thumb").absolute().right(TOC_THUMB_RIGHT).top(thumbTop).w(TOC_THUMB_W).h(thumbH).rounded(4)
+        .bg(t.foreground).opacity(dragging ? 0.5 : 0.3).when(!dragging, (el) => el.hover((s) => s.opacity(0.5)))
+        .on_mouse_down("left", (e, cx) => this.tocThumbDown(doc, e, cx));
+    } else doc.tocThumb = null;
+
+    let toggle = null;
+    if (entries.length && !open) {
+      toggle = h_flex().id("ed-toc-toggle").absolute().top(TOC_EDGE).right(TOC_EDGE + TOC_THUMB_RIGHT + TOC_THUMB_W).size(24).flex_none().items_center().justify_center().rounded(4)
+        .bg(t.chrome).border_1().border_color(t.border).cursor_pointer().text_color(t.foreground).opacity(0.8)
+        .hover((s) => s.bg(t.hover).opacity(1))
+        .tooltip(tr("Show Table of Contents")).accessibility_label(tr("Show Table of Contents"))
+        .on_click((_e, cx) => { doc.tocOpen = true; doc.tocScrollRow = null; cx.notify(); })
+        .child(icon("toc", 16));
+    }
+
+    let sidebar = null;
+    if (open) {
+      if (this.tocScrollOwner !== tab.id) { this.tocScrollOwner = tab.id; doc.tocScrollRow = null; }
+      const rows = [];
+      let shownRow = -1, visible = 0;
+      for (let i = 0; i < entries.length; i++) {
+        if (hidden.has(i)) continue;
+        const entry = entries[i];
+        const isActive = i === shownIndex;
+        const isAncestor = ancestors.has(i) && i < shownIndex;
+        const folded = collapsed.has(entry.key);
+        if (isActive) shownRow = visible;
+        visible++;
+        const link = h_flex().id(`ed-toc-${tab.id}-${i}`).flex_1().min_w(0).h(22).px(6).items_center().rounded(2).border_l(2).cursor_pointer()
+          .border_color(isActive || isAncestor ? BLUE : TOC_CLEAR)
+          .when(isActive, (el) => el.text_color(BLUE).font_semibold().opacity(1))
+          .when(!isActive && isAncestor, (el) => el.text_color(BLUE).opacity(0.85))
+          .when(!isActive && !isAncestor, (el) => el.text_color(t.foreground).opacity(0.85))
+          .hover((s) => (isAncestor ? s.bg(t.hover) : s.bg(t.hover).opacity(1)))
+          .tooltip(entry.text)
+          .on_click((_e, cx) => this.tocJump(doc, i, cx))
+          .child(div().flex_1().min_w(0).truncate().child(entry.text));
+        rows.push(h_flex().id(`ed-toc-row-${tab.id}-${i}`).flex_none().w_full().items_center().pl(entry.depth * 12)
+          .when(entry.hasChildren, (el) => el.child(h_flex().id(`ed-toc-chev-${tab.id}-${i}`).size(16).flex_none().items_center().justify_center().rounded(3)
+            .text_color(t.foreground).opacity(0.7).cursor_pointer().hover((s) => s.bg(t.hover).opacity(1))
+            .tooltip(folded ? tr("Expand section") : tr("Collapse section"))
+            .on_click((_e, cx) => this.tocToggleFold(doc, entry.key, cx))
+            .child(icon(folded ? "chevron-right" : "chevron-down", 12))))
+          .when(!entry.hasChildren, (el) => el.child(div().size(16).flex_none()))
+          .child(link));
+      }
+      if (shownRow >= 0 && doc.tocScrollRow !== shownRow) {
+        doc.tocScrollRow = shownRow;
+        this.tocScroll.scroll_to_item(shownRow);
+      }
+      // The close button sits at the same place as the closed-state toggle, so the panel opens from
+      // under the button and closing puts the button back where it was.
+      const closeTop = TOC_EDGE - TOC_INSET_TOP, closeRight = TOC_EDGE + TOC_THUMB_RIGHT + TOC_THUMB_W - TOC_INSET_RIGHT;
+      const header = h_flex().flex_none().items_center().pl(12).pr(closeRight).pt(closeTop).pb(8)
+        .child(div().flex_1().min_w(0).truncate().text_size(11).font_semibold().text_color(t.foreground).opacity(0.8).child("CONTENTS"))
+        .child(h_flex().id("ed-toc-hide").size(24).flex_none().items_center().justify_center().rounded(4).cursor_pointer()
+          .bg(t.chrome).border_1().border_color(t.border).text_color(t.foreground).opacity(0.8)
+          .hover((s) => s.bg(t.hover).opacity(1))
+          .tooltip(tr("Hide Table of Contents")).accessibility_label(tr("Hide Table of Contents"))
+          .on_click((_e, cx) => { doc.tocOpen = false; cx.notify(); })
+          .child(icon("chevron-right", 16)));
+      sidebar = v_flex().id("ed-toc").absolute().top(TOC_INSET_TOP).right(TOC_INSET_RIGHT).bottom(TOC_INSET_BOTTOM).w(TOC_W)
+        .bg(t.chrome).border_1().border_color(t.border).rounded(6).overflow_hidden()
+        .text_color(t.foreground)
+        .on_scroll_wheel((_e, cx) => cx.stop_propagation())
+        .child(header)
+        .child(v_flex().id("ed-toc-list").flex_1().min_h(0).overflow_y_scrollbar().track_scroll(this.tocScroll).px(12).pb(16).text_size(12.5).children(rows));
+    }
+
+    return div().id("ed-md").relative().flex_1().min_h(0).w_full().overflow_hidden()
+      .on_size_change((sz, cx) => this.tocResize(doc, sz, cx))
+      .on_scroll_wheel((e, cx) => this.tocWheel(doc, e, cx))
+      .on_window_mouse_move((e, cx) => this.tocThumbMove(e, cx))
+      .on_window_mouse_up("left", (_e, cx) => { if (this.tocThumbDrag) { this.tocThumbDrag = null; cx.notify(); } })
+      .child(content)
+      .when(Boolean(thumb), (el) => el.child(thumb))
+      .when(Boolean(toggle), (el) => el.child(toggle))
+      .when(Boolean(sidebar), (el) => el.child(sidebar));
   }
 
   // The wheel zooms around the pointer; what is under it stays there.
@@ -914,8 +1213,7 @@ export class EditorPart {
     else if (tab.kind === "file" && doc.image)
       body = this.imageView(t, doc);
     else if (tab.kind === "file" && doc.preview)
-      body = v_flex().id("ed-md").flex_1().min_h(0).overflow_y_scrollbar().px(40).py(24)
-        .child(div().max_w(900).child(TextView.markdown(`ed-md-${tab.id}`, doc.state.value()).selectable(true).text_size(Math.max(13, size * 0.85))));
+      body = this.markdownPreview(t, tab, doc, size, cx);
     else if (tab.kind === "file" || tab.kind === "log")
       body = Editor.new(doc.state).font_family(s.font_family ?? "JetBrains Mono").text_size(size).flex_1().min_h(0);
     else body = v_flex().flex_1().min_h(0).when(tab.kind === "commit", (el) => el.child(this.commitHeader(t, doc))).child(this.diffView(t, doc, Math.max(12, size * 0.8)));
