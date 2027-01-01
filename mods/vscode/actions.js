@@ -5,6 +5,7 @@ import { tr } from "./i18n.js";
 import {
   repoAt, gitOp, gitRun, markDirty, clip, joinPath, relPath, baseName, dirName, bump, showTerminal, showSide, forgetRoots,
   enqueue, tabLabel, leadPane, openFile, openTab, poke, showBeside, agentName, agentsAtWork, waiting, letterOf, onWindows, either, powershell, shownPath, winPath, normPath, under, psQuote, psList, psChunks, graphPrefs, setGraphPrefs,
+  scmView, setScmPrefs,
 } from "./common.js";
 import { remarkText } from "./remark.js";
 import { closable } from "./tabs.js";
@@ -450,6 +451,7 @@ export const ACTIONS = {
   "git.fetchAllRemotes": (cx, a) => gitOp(repo(a), "Fetch From All Remotes", ["fetch", "--all"], { timeout: 180000 }),
   "ci.workflow": async (cx, a) => setWorkflow(a.root, a.on, a.workflow),
   "graph.view": async (cx, a) => setGraphPrefs({ view: a.view }),
+  "scm.view": async (cx, a) => setScmPrefs({ view: a.view }),
   "graph.filter": async (cx, a) => {
     const r = repo(a);
     setGraphPrefs({ refs: { ...graphPrefs().refs, [r.key]: a.refs } });
@@ -557,6 +559,7 @@ export function menuItems(menu, a) {
   switch (menu) {
     case "scm": {
       const S = (label, submenu) => ({ label, submenu });
+      const tree = scmView() === "tree";
       const branchExtra = [
         ...(r?.state === "merge" ? ["-", I("Abort Merge", "git.mergeAbort", {}, { danger: true })] : []),
         ...(r?.state === "rebase" ? ["-", I("Continue Rebase", "git.rebaseContinue"), I("Abort Rebase", "git.rebaseAbort", {}, { danger: true })] : []),
@@ -573,6 +576,7 @@ export function menuItems(menu, a) {
           "-", I("Undo Last Commit", "git.undoCommitAsk"),
         ]),
         S("Changes", [I("Stage All Changes", "git.stageAll"), I("Unstage All Changes", "git.unstageAll"), I("Discard All Changes…", "git.discardAllAsk", {}, { danger: true })]),
+        S("View", [I("View as Tree", "scm.view", { view: "tree" }, { checked: tree }), I("View as List", "scm.view", { view: "list" }, { checked: !tree })]),
         S("Pull, Push", [
           I("Sync", "git.sync"), "-", I("Pull", "git.pull"), I("Pull (Rebase)", "git.pullRebase"), "-",
           I("Push", "git.push"), I("Force Push…", "git.pushForceAsk", {}, { danger: true }), "-",
@@ -624,6 +628,12 @@ export function menuItems(menu, a) {
       "-",
       ...(a.staged ? [I("Unstage", "git.unstage", { paths: [a.rel] })] : [I("Stage", "git.stage", { paths: [a.rel] })]),
       ...(!a.staged ? [I(tr("Discard Changes…"), "git.discardAsk", a.untracked ? { untracked: [a.rel] } : { tracked: [a.rel] }, { danger: true })] : []),
+      "-",
+      I(tr("Insert Path into Terminal"), "fs.insertPath"), I(tr("Copy Path"), "fs.copyPath"), I(tr("Copy Relative Path"), "fs.copyRelative"),
+    ];
+    case "scm-folder": return [
+      ...(a.staged ? [I("Unstage", "git.unstage", { paths: a.paths })] : [I("Stage", "git.stage", { paths: a.paths })]),
+      ...(!a.staged ? [I(tr("Discard Changes…"), "git.discardAsk", { tracked: a.tracked ?? [], untracked: a.untracked ?? [] }, { danger: true })] : []),
       "-",
       I(tr("Insert Path into Terminal"), "fs.insertPath"), I(tr("Copy Path"), "fs.copyPath"), I(tr("Copy Relative Path"), "fs.copyRelative"),
     ];

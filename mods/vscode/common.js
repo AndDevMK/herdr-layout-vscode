@@ -269,6 +269,11 @@ export const graphPrefs = () => shared("vscode.graph") ?? {};
 export const graphFilter = (r) => graphPrefs().refs?.[r.key] ?? "auto";
 export const setGraphPrefs = (next) => setShared("vscode.graph", { ...graphPrefs(), ...next });
 
+// The Source Control groups' files as a "tree" (the default) or a flat "list".
+export const scmPrefs = () => shared("vscode.scm") ?? {};
+export const scmView = () => scmPrefs().view ?? "tree";
+export const setScmPrefs = (next) => setShared("vscode.scm", { ...scmPrefs(), ...next });
+
 export function markDirty(r) { if (r) { r.dirty = true; r.graphDirty = true; bump(); } }
 
 // Keep the shown repo fresh: rescan when its files change, else every 10 s while the window is used.
@@ -389,7 +394,7 @@ export function letterOf(f, side) {
   return "M";
 }
 
-const RANK = { I: 0, M: 1, T: 1, R: 2, A: 2, U: 2, D: 3, C: 4 };
+export const RANK = { I: 0, M: 1, T: 1, R: 2, A: 2, U: 2, D: 3, C: 4 };
 
 // Per path and per folder decorations for the explorer, computed once per scan.
 export function decorations(st) {

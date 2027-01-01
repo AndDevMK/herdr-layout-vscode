@@ -6,16 +6,19 @@ import { theme, checking } from "herdr";
 import { tr } from "./i18n.js";
 import {
   icon, attach, workspace, repoOf, bus, baseName, dirName, joinPath, letterOf, gitColor, fileIcon, iconButton, PANEL_BORDER,
-  viewTitle, badge, ops, poked, markDirty, isDark, openFile, activeTab, shownPath, BLUE } from "./common.js";
+  viewTitle, badge, ops, poked, markDirty, isDark, openFile, activeTab, shownPath, BLUE, RANK, scmView } from "./common.js";
 import { openMenu, perform, openDiff, scmBox } from "./actions.js";
 import { Graph } from "./graph.js";
+import { treeRows } from "./graph-model.js";
 
-const GROW = 22;
+const GROW = 22, PAD = 16, INDENT = 12, CHEV = 18;
 
 export class Scm {
   constructor(view, cx) {
     this.view = view;
     this.closedGroups = new Set();
+    this.closedDirs = new Set();
+    this.foldRepo = null;
     this.hover = null;
     this.typing = false;
     this.graph = new Graph(this);
@@ -51,6 +54,59 @@ export class Scm {
 
   // ------------------------------------------------------------ rows
 
+  // Folded folders are remembered per repo (like the Explorer's open folders).
+  loadFolds(r) {
+    if (this.foldRepo === r.key) return;
+    this.foldRepo = r.key;
+    try { this.closedDirs = new Set(JSON.parse(localStorage.getItem(`scm-folded:${r.key}`) ?? "[]")); }
+    catch { this.closedDirs = new Set(); }
+  }
+
+  persistFolds() {
+    if (this.r && !checking()) localStorage.setItem(`scm-folded:${this.r.key}`, JSON.stringify([...this.closedDirs].slice(0, 400)));
+  }
+
+  toggleDir(key, cx) {
+    if (!this.closedDirs.delete(key)) this.closedDirs.add(key);
+    this.persistFolds();
+    cx.notify();
+  }
+
+  guides(t, depth) {
+    const out = [];
+    for (let d = 0; d < depth; d++) out.push(div().absolute().top(0).bottom(0).left(PAD + d * INDENT + 7).w(1).bg(t.border).opacity(0.7));
+    return out;
+  }
+
+  folderRow(t, row, group, files) {
+    const side = group === "staged" ? "index" : group === "changes" ? "tree" : null;
+    let k = null;
+    for (const f of files) { const l = letterOf(f, side); if (!k || RANK[l] > RANK[k]) k = l; }
+    const color = gitColor(k ?? "M");
+    const id = `${group}:${row.dir}`, hover = this.hover === `d:${id}`;
+    const staged = group === "staged";
+    const untracked = files.filter((f) => f.untracked).map((f) => f.path);
+    const tracked = files.filter((f) => !f.untracked && !f.conflict).map((f) => f.path);
+    const a = this.args({ rel: row.dir, path: joinPath(this.r.root, row.dir), staged, paths: files.map((f) => f.path), tracked, untracked });
+    const acts = [];
+    if (hover) {
+      if (group === "changes") acts.push(iconButton(t, `fd-${id}`, "discard", tr("Discard Changes"), () => perform("git.discardAsk", a), { size: 20, iconSize: 15 }));
+      acts.push(staged
+        ? iconButton(t, `fu-${id}`, "minus", "Unstage", () => perform("git.unstage", { ...a, paths: a.paths }), { size: 20, iconSize: 15 })
+        : iconButton(t, `fs-${id}`, "plus", group === "merge" ? tr("Mark as Resolved (Stage)") : "Stage", () => perform("git.stage", { ...a, paths: a.paths }), { size: 20, iconSize: 15 }));
+    }
+    return h_flex().id(`fold-${id}`).h(GROW).flex_none().relative().w_full().items_center().pl(PAD + row.depth * INDENT).pr(8).gap(4).cursor_pointer().text_size(13)
+      .hover((s) => s.bg(t.hover))
+      .on_hover((h, cx) => { this.hover = h ? `d:${id}` : this.hover === `d:${id}` ? null : this.hover; cx.notify(); })
+      .on_click((_e, cx) => this.toggleDir(id, cx))
+      .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu("scm-folder", a); })
+      .children(this.guides(t, row.depth))
+      .child(div().w(14).h(GROW).flex_none().flex().items_center().justify_center().child(icon(row.closed ? "chevron-right" : "chevron-down", 14).text_color(t.muted)))
+      .child(div().flex_1().min_w(0).truncate().text_color(color).child(row.label))
+      .children(acts)
+      .child(div().w(14).flex_none().flex().justify_end().child(div().size(6).rounded_full().bg(color)));
+  }
+
   groupHeader(t, id, title, count, actions) {
     const closed = this.closedGroups.has(id), hover = this.hover === `g:${id}`;
     return h_flex().id(`grp-${id}`).h(GROW).flex_none().pl(4).pr(8).gap(2).items_center().cursor_pointer().text_size(12.5)
@@ -63,7 +119,7 @@ export class Scm {
       .child(div().ml(4).child(badge(t, count, t.raised).text_color(t.foreground)));
   }
 
-  fileRow(t, f, group) {
+  fileRow(t, f, group, depth = 0, tree = false) {
     const id = `${group}:${f.path}`, hover = this.hover === id;
     const side = group === "staged" ? "index" : group === "changes" ? "tree" : null;
     const letter = letterOf(f, side), color = gitColor(letter);
@@ -79,16 +135,19 @@ export class Scm {
         : iconButton(t, `fs-${id}`, "plus", group === "merge" ? tr("Mark as Resolved (Stage)") : "Stage", () => perform("git.stage", { ...a, paths: [f.path] }), { size: 20, iconSize: 15 }));
     }
     const current = this.activeDiff === `${staged ? "i" : "w"}:${a.path}`;
-    return h_flex().id(`file-${id}`).h(GROW).flex_none().pl(22).pr(8).gap(6).items_center().cursor_pointer().text_size(13)
+    const label = div().flex_none().max_w(200).truncate().text_color(letter === "D" ? t.muted : t.foreground).when(letter === "D", (el) => el.line_through()).child(name);
+    return h_flex().id(`file-${id}`).h(GROW).flex_none().relative().w_full().pl(tree ? PAD + depth * INDENT + CHEV : 22).pr(8).gap(6).items_center().cursor_pointer().text_size(13)
       .when(current, (el) => el.bg(t.selected))
       .when(!current, (el) => el.hover((s) => s.bg(t.hover)))
       .on_hover((h, cx) => { this.hover = h ? id : this.hover === id ? null : this.hover; cx.notify(); })
       .on_click((e, cx) => openDiff({ ...a, preview: e.click_count < 2 }))
       .on_mouse_down("right", (_e, cx) => { cx.stop_propagation(); openMenu("change", a); })
       .drag_paths([shownPath(a.path, this.r.on)], { on: this.r.on })
+      .when(tree, (el) => el.children(this.guides(t, depth)))
       .child(fileIcon(name, 16))
-      .child(div().flex_none().max_w(200).truncate().text_color(letter === "D" ? t.muted : t.foreground).when(letter === "D", (el) => el.line_through()).child(name))
-      .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir))
+      .when(tree, (el) => el.child(div().flex_1().min_w(0).truncate().text_color(letter === "D" ? t.muted : t.foreground).when(letter === "D", (e) => e.line_through()).child(name)))
+      .when(!tree, (el) => el.child(label))
+      .when(!tree, (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim).child(dir)))
       .children(acts)
       .child(div().w(14).flex_none().text_right().text_size(11.5).font_medium().text_color(color).child(letter));
   }
@@ -121,6 +180,7 @@ export class Scm {
         .child("Initialize Repository")));
     const st = r.status;
     if (!st) return root.child(div().px(20).py(8).text_size(12.5).text_color(t.dim).child(r.error ?? tr("Loading…")));
+    this.loadFolds(r);
 
     const merge = st.files.filter((f) => f.conflict);
     const staged = st.files.filter((f) => !f.conflict && !f.untracked && f.x !== ".");
@@ -175,14 +235,21 @@ export class Scm {
 
     const a = this.args();
     const list = [];
-    const LIMIT = 800;
+    const LIMIT = 800, tree = scmView() !== "list";
     const group = (id, title, files, actions) => {
       if (!files.length) return;
       list.push(this.groupHeader(t, id, title, files.length, actions));
-      if (!this.closedGroups.has(id)) {
-        for (const f of files.slice(0, LIMIT)) list.push(this.fileRow(t, f, id));
-        if (files.length > LIMIT) list.push(div().h(GROW).pl(26).text_size(12).text_color(t.dim).child(tr("…and {0} more", files.length - LIMIT)));
+      if (this.closedGroups.has(id)) return;
+      const shown = files.slice(0, LIMIT);
+      if (tree) {
+        for (const row of treeRows(shown, (dir) => this.closedDirs.has(`${id}:${dir}`))) {
+          if (row.dir) list.push(this.folderRow(t, row, id, shown.filter((f) => f.path.startsWith(row.dir + "/"))));
+          else list.push(this.fileRow(t, row.file, id, row.depth, true));
+        }
+      } else {
+        for (const f of shown) list.push(this.fileRow(t, f, id));
       }
+      if (files.length > LIMIT) list.push(div().h(GROW).pl(26).text_size(12).text_color(t.dim).child(tr("…and {0} more", files.length - LIMIT)));
     };
     group("merge", "Merge Changes", merge, [iconButton(t, "gm-stage", "plus", "Stage All Merge Changes", () => perform("git.stage", { ...a, paths: merge.map((f) => f.path) }), { size: 20, iconSize: 15 })]);
     group("staged", "Staged Changes", staged, [iconButton(t, "gs-unstage", "minus", "Unstage All Changes", () => perform("git.unstageAll", a), { size: 20, iconSize: 15 })]);
