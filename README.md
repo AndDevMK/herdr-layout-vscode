@@ -130,6 +130,8 @@ herdr-app do layout.switch --name vscode
 
 文本类文件（`.md`、`.txt`、`.rst`、`.adoc`、`.log` 等）默认按编辑区宽度自动换行；代码和配置文件默认不换行。
 
+代码文件默认以只读的 **Code Preview** 打开（highlight.js 支持的语言：Dart、JS/TS、Python、Go、Rust、Java、Kotlin、Swift、Proto、C/C++、C#、PHP、Ruby、Lua、Scala、JSON、YAML、TOML、HTML/CSS、SQL、Shell、Dockerfile、Makefile 等）。预览用 highlight.js 着色，带行号，支持整行选择、复制所选行、Ctrl/Cmd+A 全选，选中行后 Ctrl+Shift+M 可写备注；点面包屑右侧的 **Code Preview** 可切换为 **Text Editor** 编辑，切回预览会显示最新文本。Markdown 和 SVG 保留各自的预览切换；纯文本、无扩展名以及 highlight.js 没有语法的扩展名仍用原生编辑器打开。
+
 ### 状态栏
 
 左侧是分支和同步状态、当前文件的缩进/编码/换行符/语言等详情；右侧显示等待你的 agent、当前终端的阶段、正在工作的 agent 数量，以及 Claude 的额度限制。
@@ -196,7 +198,8 @@ Claude Code 只会把 5 小时和 7 天的用量限制汇报给它的 [status li
 | 路径 | 说明 |
 |---|---|
 | `layouts/vscode.json` | 窗口布局：区域、尺寸、每个区域显示 mod 的哪个部分，以及主题、圆角面板等外观配置 |
-| `mods/vscode/` | mod 本体：纯 JavaScript，无依赖、无构建步骤 |
+| `mods/vscode/` | mod 本体：纯 JavaScript；除随仓库携带的 highlight.js 外无依赖、无构建步骤 |
+| `mods/vscode/vendor/highlight.min.mjs` | Code Preview 使用的 highlight.js 完整构建（含全部语言，仅此一处第三方运行时文件） |
 | `mods/vscode/fileicons/` | 由 vscode-icons 生成的文件/文件夹图标与映射表（`tools/build-file-icons.mjs` 生成） |
 | `themes/jetbrains-darcula.json` | 布局自带的 JetBrains Darcula 主题 |
 
@@ -204,8 +207,8 @@ Herdr 会在 mod 文件变化时自动重载。可以用 `herdr-app check mods/v
 
 ## 许可证
 
-[MIT](LICENSE)。Lucide 图标和 vscode-icons 文件图标各自保留自己的许可证：[Lucide](licenses/Lucide.txt)、[vscode-icons](licenses/vscode-icons.txt)。
+[MIT](LICENSE)。Lucide 图标、vscode-icons 文件图标和 highlight.js 各自保留自己的许可证：[Lucide](licenses/Lucide.txt)、[vscode-icons](licenses/vscode-icons.txt)、[highlight.js](licenses/highlight.js.txt)。
 
 ## 致谢
 
-大部分界面图标来自 [Lucide](https://lucide.dev)（[许可证](licenses/Lucide.txt)）。文件和文件夹图标来自 [vscode-icons](https://github.com/vscode-icons/vscode-icons)（[许可证](licenses/vscode-icons.txt)），可用 `npx --yes tsx tools/build-file-icons.mjs /path/to/vscode-icons` 重新生成。本项目是独立项目，与 Microsoft 或 Herdr 无关。Visual Studio Code 是 Microsoft 的商标。
+大部分界面图标来自 [Lucide](https://lucide.dev)（[许可证](licenses/Lucide.txt)）。文件和文件夹图标来自 [vscode-icons](https://github.com/vscode-icons/vscode-icons)（[许可证](licenses/vscode-icons.txt)），可用 `npx --yes tsx tools/build-file-icons.mjs /path/to/vscode-icons` 重新生成。代码预览的语法着色使用 [highlight.js](https://highlightjs.org)（[许可证](licenses/highlight.js.txt)）。本项目是独立项目，与 Microsoft 或 Herdr 无关。Visual Studio Code 是 Microsoft 的商标。

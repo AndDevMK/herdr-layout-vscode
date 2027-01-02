@@ -606,6 +606,10 @@ export function menuItems(menu, a) {
       I(tr("Text Editor"), "editor.cmd", { cmd: "md-source" }, { checked: !a.preview }),
       I(tr("Markdown Preview"), "editor.cmd", { cmd: "md-preview" }, { checked: a.preview }),
     ];
+    case "code-mode": return [
+      I(tr("Text Editor"), "editor.cmd", { cmd: "code-source" }, { checked: !a.codeView }),
+      I(tr("Code Preview"), "editor.cmd", { cmd: "code-preview" }, { checked: a.codeView }),
+    ];
     case "explorer-item": {
       const dir = a.dir ? a.path : dirName(a.path);
       return [

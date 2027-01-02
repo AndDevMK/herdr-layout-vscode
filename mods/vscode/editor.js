@@ -14,6 +14,7 @@ import { openMenu, perform, openDiff } from "./actions.js";
 import { fileLines, diffLines, lineSpan } from "./remark.js";
 import { jobLog } from "./ci.js";
 import { parseToc, hiddenIndices, ancestorIndices } from "./toc.js";
+import { highlightCode, previewLanguage } from "./code-highlight.js";
 
 // Open documents by tab id. The status bar reads the active one's language and line endings.
 export const docs = new Map();
@@ -96,6 +97,23 @@ function imageBox(doc) {
 
 const isSvg = (doc) => doc?.lang?.ext === "svg";
 
+// File tabs that open in the Code Preview: code highlight.js has a grammar for, except
+// Markdown and SVG (they have their own previews) and plain text / unknown extensions.
+const codeLangFor = (tab, doc) => {
+  if (tab?.kind !== "file" || !doc || doc.image) return null;
+  if (doc.lang?.id === "markdown" || doc.lang?.ext === "svg") return null;
+  return previewLanguage(baseName(tab.path), doc.lang?.id);
+};
+const showsCodePreview = (tab, doc) => Boolean(codeLangFor(tab, doc)) && Boolean(doc?.codeView);
+
+// Token colors for the Code Preview: the same Darcula slots the native editor gets.
+const codePalette = (pal) => ({
+  keyword: pal.keyword, string: pal.string, comment: pal.comment, function: pal.function,
+  type: pal.type, number: pal.number, constant: pal.constant, variable: pal.variable,
+  boolean: pal.boolean ?? pal.constant, escape: pal["string.escape"] ?? pal.keyword,
+  meta: pal.function, operator: pal.operator, punctuation: pal.punctuation,
+});
+
 // The Markdown preview's table of contents: a floating panel over the preview's right edge and a
 // button in its top-right corner. The preview scrolls itself so a click can put the chosen heading
 // at the top, leaving room for the sidebar (and a small gap) while it is open.
@@ -166,6 +184,8 @@ export class EditorPart {
     this.tabDrop = null;      // tab the pointer is over during a drag
     this.tabMovedAt = 0;      // when a drop happened: ignore the click that follows
     this.diffScroll = VirtualListScrollHandle.new();
+    this.codeScroll = VirtualListScrollHandle.new(); // the Code Preview's line list
+    this.codeFocus = cx.focus_handle(); // takes the keyboard while the Code Preview is shown
     this.tocScroll = ScrollHandle.new(); // the TOC list's own position
     this.tocThumbDrag = null; // { doc, startY, startTop, range } while the preview's scrollbar is dragged
     this.picked = null; // rows picked in a diff: { id, a, b, dragging }
@@ -285,6 +305,7 @@ export class EditorPart {
     Object.assign(doc, {
       state, disk: text, base: state.value(), liveText: text, lang, indent, eol: text.includes("\r\n") ? "CRLF" : "LF",
       wrap: wraps, readonly, big, preview: mdFile, dirty: false,
+      codeView: true, codeSel: null, codeSrc: null, codeRows: null, codeLongest: 0,
       tocSrc: null, tocData: null, tocHeights: null, tocGaps: null, tocView: null, tocScrollTop: 0, tocFlash: null, tocFlashN: 0,
       tocOpen: false, tocCollapsed: new Set(), tocScrollRow: null, tocThumb: null,
     });
@@ -479,6 +500,19 @@ export class EditorPart {
           doc.preview = true; doc.tocScrollRow = null; doc.tocFlash = null; cx.notify();
         }
         return;
+      case "code-preview":
+        if (codeLangFor(doc?.tab, doc) && !doc.codeView) {
+          doc.codeSel = null; doc.codeView = true; cx.notify();
+          try { doc.state?.blur(); } catch {}
+          cx.timer.after(1, () => this.codeFocus.focus());
+        }
+        return;
+      case "code-source":
+        if (codeLangFor(doc?.tab, doc) && doc.codeView) {
+          doc.codeSel = null; doc.codeView = false; cx.notify();
+          cx.timer.after(1, () => { try { doc.state?.focus(); } catch {} });
+        }
+        return;
       case "pin": return this.pin(id);
       case "remark": return this.openRemark(cx);
       case "remark-to": this.remarkTo = id; this.remarkInput?.focus(); cx.notify(); return;
@@ -489,6 +523,12 @@ export class EditorPart {
 
   // The lines a remark would be about: the selection in a file, the picked rows in a diff.
   remarkPlace(tab, doc) {
+    if (showsCodePreview(tab, doc)) {
+      const sel = doc.codeSel;
+      if (!sel) return null;
+      const a = Math.min(sel.a, sel.b) + 1, b = Math.max(sel.a, sel.b) + 1;
+      return { path: tab.path, from: a, to: b };
+    }
     if (tab.kind === "file") {
       const sel = doc.state.selected_range();
       return { path: tab.path, ...fileLines(doc.state.value(), sel.start, sel.end) };
@@ -1012,6 +1052,17 @@ export class EditorPart {
       .child(icon("chevron-down", 12));
   }
 
+  codeModeButton(t, tab, doc, cx) {
+    const preview = Boolean(doc?.codeView);
+    return h_flex().id("ed-code-mode").flex_none().h(20).px(8).gap(4).items_center().rounded(4).cursor_pointer()
+      .text_color(t.foreground).text_size(12).opacity(0.85)
+      .hover((s) => s.bg(t.hover).opacity(1))
+      .tooltip(tr("Change Editor Mode")).accessibility_label(tr("Change Editor Mode"))
+      .on_click((_e, cx) => openMenu("code-mode", { id: tab.id, codeView: preview, root: tab.root, on: tab.on, space: this.space }, "pointer", 200))
+      .child(tr(preview ? "Code Preview" : "Text Editor"))
+      .child(icon("chevron-down", 12));
+  }
+
   crumbs(t, tab, doc, cx) {
     const root = tab.root ?? "";
     if (tab.kind === "log") return h_flex().id("ed-crumbs").h(22).flex_none().px(16).gap(3).items_center().text_size(12.5).overflow_x_hidden().bg(t.background)
@@ -1029,13 +1080,15 @@ export class EditorPart {
         .child(p));
     });
     const mdFile = tab.kind === "file" && doc?.lang?.id === "markdown";
+    const codeFile = Boolean(codeLangFor(tab, doc));
     const left = h_flex().flex_1().min_w(0).gap(3).items_center().overflow_x_hidden()
       .when(tab.kind === "commit", (el) => el.child(icon("commit", 14).text_color(BLUE)).child(div().text_color(t.muted).child(tab.range ? `${tab.title} · ${tab.parent.slice(0, 7)} ↔ ${tab.hash.slice(0, 7)}` : tr("Commit {0}", tab.hash?.slice(0, 10)))))
       .when(tab.kind !== "commit", (el) => el.children(items))
       .when(tab.kind === "diff", (el) => el.child(div().ml(6).text_color(t.dim).child(tab.hash ? `· ${tab.parent ? tab.parent.slice(0, 7) : "∅"} ↔ ${tab.hash.slice(0, 7)}` : tab.staged ? "· HEAD ↔ Index" : tab.untracked ? tr("· new file") : "· Index ↔ Working Tree")));
-    return h_flex().id("ed-crumbs").h(22).flex_none().pl(16).pr(mdFile ? 8 : 16).gap(3).items_center().text_size(12.5).bg(t.background)
+    return h_flex().id("ed-crumbs").h(22).flex_none().pl(16).pr(mdFile || codeFile ? 8 : 16).gap(3).items_center().text_size(12.5).bg(t.background)
       .child(left)
-      .when(mdFile, (el) => el.child(this.mdModeButton(t, tab, doc, cx)));
+      .when(mdFile, (el) => el.child(this.mdModeButton(t, tab, doc, cx)))
+      .when(codeFile, (el) => el.child(this.codeModeButton(t, tab, doc, cx)));
   }
 
   actions(t, tab, doc) {
@@ -1070,6 +1123,85 @@ export class EditorPart {
     this.picked = { ...this.picked, dragging: false };
     if (this.remarkPlace(activeTab(this.space), docs.get(this.picked.id))) this.openRemark(cx);
     else { this.picked = null; cx.notify(); }
+  }
+
+  pickCodeRow(e, height, count) {
+    const zoom = settings().zoom ?? 1;
+    return Math.max(0, Math.min(count - 1, Math.floor(((e.local_position?.y ?? 0) / zoom + this.codeScroll.offset().y) / height)));
+  }
+
+  // Highlighted runs for the Code Preview, cached until the text or language changes.
+  codeRows(doc, language) {
+    const text = doc.state?.value() ?? "";
+    const lang = language ?? codeLangFor(doc.tab, doc) ?? "plaintext";
+    if (doc.codeSrc !== text || doc.codeLang !== lang) {
+      const { rows, longest } = highlightCode(text, lang, doc.indent?.size ?? 4);
+      doc.codeSrc = text; doc.codeLang = lang; doc.codeRows = rows; doc.codeLongest = longest;
+    }
+    return doc.codeRows ?? [];
+  }
+
+  codeSelectedText(doc) {
+    const sel = doc.codeSel, rows = doc.codeRows ?? [];
+    if (!sel || !rows.length) return "";
+    const a = Math.max(0, Math.min(sel.a, sel.b)), b = Math.min(rows.length - 1, Math.max(sel.a, sel.b));
+    const lines = [];
+    for (let i = a; i <= b; i++) lines.push(rows[i].map((s) => s.text).join(""));
+    return lines.join("\n");
+  }
+
+  codeKey(doc, e, cx) {
+    const k = String(e.keystroke ?? "").toLowerCase();
+    if (k === "cmd-c" || k === "ctrl-c") {
+      const text = this.codeSelectedText(doc);
+      if (text) cx.write_to_clipboard(text);
+      cx.stop_propagation();
+    } else if (k === "cmd-a" || k === "ctrl-a") {
+      const rows = this.codeRows(doc);
+      if (rows.length) { doc.codeSel = { a: 0, b: rows.length - 1, dragging: false }; cx.notify(); }
+      cx.stop_propagation();
+    }
+  }
+
+  // Read-only Dart view: highlighted lines from highlight.js, selected and copied by whole lines.
+  codePreview(t, tab, doc, size, cx) {
+    const rows = this.codeRows(doc);
+    const height = Math.ceil(size * 1.5), cw = size * 0.6;
+    const gutter = Math.ceil(String(Math.max(1, rows.length)).length * cw) + 20;
+    const width = Math.max(400, Math.ceil((doc.codeLongest ?? 0) * cw) + gutter + 24);
+    const pal = codePalette(syntaxColors());
+    const sel = doc.codeSel;
+    const lo = sel ? Math.min(sel.a, sel.b) : -1, hi = sel ? Math.max(sel.a, sel.b) : -1;
+    const pickedBg = isDark() ? "#0078d466" : "#0078d440";
+    const row = (line, i) => h_flex().w_full().h(height).items_center().when(i >= lo && i <= hi, (el) => el.bg(pickedBg))
+      .child(div().w(gutter).flex_none().pr(8).text_right().text_color(t.dim).child(String(i + 1)))
+      .child(h_flex().flex_1().min_w(0).whitespace_nowrap().items_center()
+        .children(line.map((s) => div().flex_none().whitespace_nowrap()
+          .when(Boolean(pal[s.kind]), (el) => el.text_color(pal[s.kind])).child(s.text))));
+    return div().id("ed-code").flex_1().min_h(0).relative().track_focus(this.codeFocus)
+      .font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
+      .on_key_down((e, cx) => this.codeKey(doc, e, cx))
+      .on_mouse_down("left", (_e, cx) => this.codeFocus.focus())
+      .child(div().id("ed-code-x").size_full().overflow_x_scrollbar()
+        .on_mouse_down("left", (e, cx) => {
+          this.codeFocus.focus();
+          const at = this.pickCodeRow(e, height, rows.length);
+          doc.codeSel = { a: e.modifiers?.shift && sel ? sel.a : at, b: at, dragging: true };
+          cx.notify();
+        })
+        .on_window_mouse_move((e, cx) => {
+          const cur = doc.codeSel;
+          if (!cur?.dragging) return;
+          if (e.pressed_button !== "left") { cur.dragging = false; cx.notify(); return; }
+          const at = this.pickCodeRow(e, height, rows.length);
+          if (at !== cur.b) { cur.b = at; cx.notify(); }
+        })
+        .on_window_mouse_up("left", (_e, cx) => {
+          if (doc.codeSel?.dragging) { doc.codeSel.dragging = false; cx.notify(); }
+        })
+        .child(div().w(width).min_w_full().h_full().child(
+          v_virtual_list("ed-code-list", rows.length, height, (i) => String(i), (range) => rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.codeScroll).size_full())))
+      .child(Scrollbar.vertical("ed-code-list").viewport_from_layout().absolute().inset_0());
   }
 
   diffView(t, doc, size) {
@@ -1198,24 +1330,36 @@ export class EditorPart {
     const doc = tab ? this.ensure(tab, cx) : null;
     editorInfo.active = doc;
 
+    let jumping = false;
     if (doc?.state && tab.reveal && tab.reveal.n !== doc.revealed) {
       doc.revealed = tab.reveal.n;
       // A log opens at the chosen step, else where its error is.
       const log = tab.kind === "log", reveal = log ? { line: doc.steps.get(tab.reveal.step) ?? doc.trouble ?? 1 } : tab.reveal;
-      const go = (line) => {
-        if (!doc.state) return;
-        const off = offsetOf(doc.state.value(), line, reveal.col);
-        try { doc.state.set_selected_range({ start: off, end: off + (reveal.len ?? 0) }); } catch {}
-        doc.state.focus();
-      };
-      // The editor scrolls no further than it must, so the lines that follow a log's place come into view first.
-      if (log) cx.timer.after(1, () => go(reveal.line + 12));
-      cx.timer.after(log ? 80 : 1, () => go(reveal.line));
+      if (showsCodePreview(tab, doc)) {
+        // Read-only preview: bring the line into view and take the keyboard.
+        jumping = true;
+        cx.timer.after(1, (cx) => {
+          this.codeScroll.scroll_to_item(Math.max(0, (reveal.line ?? 1) - 1), "center");
+          this.codeFocus.focus();
+          cx.notify();
+        });
+      } else {
+        const go = (line) => {
+          if (!doc.state) return;
+          const off = offsetOf(doc.state.value(), line, reveal.col);
+          try { doc.state.set_selected_range({ start: off, end: off + (reveal.len ?? 0) }); } catch {}
+          doc.state.focus();
+        };
+        // The editor scrolls no further than it must, so the lines that follow a log's place come into view first.
+        if (log) cx.timer.after(1, () => go(reveal.line + 12));
+        cx.timer.after(log ? 80 : 1, () => go(reveal.line));
+      }
     }
     if (tab && this.activeSeen !== tab.id) {
       this.activeSeen = tab.id;
       this.revealActive(cx);
       if (doc?.state) this.checkedAt = 0;
+      if (!jumping && showsCodePreview(tab, doc)) cx.timer.after(1, (cx) => { this.codeScroll.scroll_to_item(0, "top"); cx.notify(); });
     }
 
     const root = v_flex().id("vsc-editor").size_full().min_h(0).bg(t.background).text_color(t.foreground).relative()
@@ -1238,7 +1382,9 @@ export class EditorPart {
     else if (tab.kind === "file" && doc.preview)
       body = this.markdownPreview(t, tab, doc, size, cx);
     else if (tab.kind === "file" || tab.kind === "log")
-      body = Editor.new(doc.state).font_family(s.font_family ?? "JetBrains Mono").text_size(size).flex_1().min_h(0);
+      body = showsCodePreview(tab, doc)
+        ? this.codePreview(t, tab, doc, size, cx)
+        : Editor.new(doc.state).font_family(s.font_family ?? "JetBrains Mono").text_size(size).flex_1().min_h(0);
     else body = v_flex().flex_1().min_h(0).when(tab.kind === "commit", (el) => el.child(this.commitHeader(t, doc))).child(this.diffView(t, doc, Math.max(12, size * 0.8)));
 
     const bar = doc ? this.conflictBar(t, doc) : null;
