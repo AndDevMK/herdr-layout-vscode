@@ -85,8 +85,9 @@ export class Search {
             total += Math.max(1, ranges.length);
           }
         } else {
-          // No ripgrep there: git grep, without submatch positions.
-          const g = await exec("git", ["grep", "-n", "-I", "--no-color", ...(this.flags.matchCase ? [] : ["-i"]), ...(this.flags.word ? ["-w"] : []), ...(this.flags.regex ? ["-E"] : ["-F"]), "-e", q],
+          // No ripgrep there: git grep, without submatch positions. quotePath off keeps
+          // non-ASCII paths as UTF-8 instead of "..." octal escapes; --untracked matches rg.
+          const g = await exec("git", ["-c", "core.quotePath=false", "grep", "--untracked", "-n", "-I", "--no-color", ...(this.flags.matchCase ? [] : ["-i"]), ...(this.flags.word ? ["-w"] : []), ...(this.flags.regex ? ["-E"] : ["-F"]), "-e", q],
             { cwd: root, on, timeout: 30000 });
           for (const line of g.stdout.split("\n")) {
             const m = /^(.*?):(\d+):(.*)$/.exec(line);
