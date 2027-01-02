@@ -253,7 +253,6 @@ export class Explorer {
 
     return v_flex().id("vsc-explorer").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .child(viewTitle(t, "EXPLORER", [
-        iconButton(t, "ex-quick", "search", tr("Go to File…"), () => perform("editor.quickOpen", args)),
         iconButton(t, "ex-more", "ellipsis", tr("More…"), () => ws?.root && openMenu("explorer", args)),
       ]))
       .when(Boolean(ws?.root), (el) => el.child(h_flex().id("ex-root").h(22).flex_none().pl(2).pr(6).gap(1).items_center().cursor_pointer()

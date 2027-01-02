@@ -21,7 +21,10 @@ const ctx = (a) => ({ root: a.root, on: a.on ?? null, space: a.space });
 
 export function openDialog(spec) {
   const height = spec.kind === "pick" ? 440 : spec.kind === "confirm" ? (spec.detail ? 210 : 160) : 190;
-  return openOverlay({ mod: "vscode", kind: "dialog", width: spec.width ?? 520, height: spec.height ?? height, props: { part: "dialog", ...spec } });
+  // Go to File draws its own panel so it can stay one field tall until something is typed.
+  const bare = spec.kind === "pick" && spec.source === "files";
+  return openOverlay({ mod: "vscode", kind: "dialog", width: spec.width ?? 520, height: spec.height ?? height,
+    ...(bare ? { frame: "none" } : {}), props: { part: "dialog", ...spec } });
 }
 
 export function ask(a, { title, placeholder = "", value = "", hint = "", ok = "OK", action, args = {} }) {

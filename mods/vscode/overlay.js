@@ -9,6 +9,7 @@ import { menuItems, perform } from "./actions.js";
 import { workflowsOf } from "./ci.js";
 
 const close = () => { const id = props()?.overlay; if (id) closeOverlay(id); };
+const PICK_HEIGHT = 440; // the picker dialog's overlay height (openDialog)
 
 export class Menu {
   constructor(view, cx) {
@@ -197,7 +198,8 @@ export class Dialog {
     const items = tabs ? places() : this.items;
     if (!items) return [];
     const q = this.text.slice(tabs ? 1 : 0).trim().toLowerCase();
-    if (!q) return items.slice(0, 300);
+    // Go to File shows nothing until something is typed; other pickers list their items.
+    if (!q) return this.p.source === "files" && !tabs ? [] : items.slice(0, 300);
     return items.map((item) => [item, score(item, q)]).filter(([, s]) => s > 0)
       .sort((x, y) => y[1] - x[1] || x[0].label.length - y[0].label.length).slice(0, 300).map(([item]) => item);
   }
@@ -237,11 +239,15 @@ export class Dialog {
 
   render() {
     const t = theme(), p = this.p;
+    // Go to File draws its own dialog panel: Herdr's dialog size is fixed at open, and the
+    // panel has to fit the single field while empty before opening to the full list.
+    const bare = p.kind === "pick" && p.source === "files";
     const button = (id, text, primary, action, danger = false) => h_flex().id(id).h(28).px(14).items_center().rounded(4).cursor_pointer()
       .bg(primary ? (danger ? "#c72e2e" : BLUE) : t.raised).text_color(primary ? "#ffffff" : t.foreground)
       .border_1().border_color(primary ? (danger ? "#c72e2e" : BLUE) : t.input).text_size(12.5)
       .hover((s) => s.opacity(0.88)).on_click(action).child(text);
-    const root = v_flex().id("vsc-dialog").track_focus(this.focus).size_full().min_h(0).bg(t.popover).text_color(t.foreground).text_size(13)
+    const root = v_flex().id("vsc-dialog").track_focus(this.focus).size_full().min_h(0).bg(bare ? "#00000000" : t.popover).text_color(t.foreground).text_size(13)
+      .when(bare, (el) => el.on_mouse_down("left", () => close()))
       .on_key_down((e, cx) => {
         if (e.key === "escape") close();
         else if (p.kind === "confirm" && e.key === "enter") this.submit();
@@ -278,32 +284,48 @@ export class Dialog {
           .child(button("no", tr("Cancel"), false, () => close()))
           .child(button("yes", p.ok ?? "OK", true, () => this.submit())));
     }
-    // A picker, VSCode's quick pick: a filter field over a list.
+    // A picker, VSCode's quick pick: a filter field over a list. Go to File lists nothing
+    // while the box is empty, then expands to the flat scored results as soon as it has text.
     const rows = this.shown();
     if (this.at >= rows.length) this.at = Math.max(0, rows.length - 1);
-    return root.p(6).gap(6)
-      .child(div().px(4).pt(2).text_size(11.5).text_color(t.dim).child(p.title ?? ""))
+    const titleRow = div().px(4).pt(2).text_size(11.5).text_color(t.dim).child(p.title ?? "");
+    const listBox = div().flex_1().min_h(0).relative()
+      .child(v_virtual_list("vsc-pick", rows.length, 24, (i) => `${i}:${rows[i].label}:${rows[i].desc ?? ""}`, (range) =>
+        rows.slice(range.start, range.end).map((item, k) => {
+          const i = range.start + k, on = i === this.at;
+          return h_flex().h(24).w_full().px(8).gap(8).rounded(3).items_center().cursor_pointer()
+            .when(on, (el) => el.bg(BLUE).text_color("#ffffff"))
+            .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
+            .when(Boolean(p.multi), (el) => el.child(div().size(14).flex_none().when(this.checked.has(item.value), (e) => e.child(icon("check", 14)))))
+            .child(item.file ? fileIcon(item.label, 16) : icon(item.icon ?? "git-branch", 14).text_color(on ? "#ffffff" : t.muted))
+            .child(div().flex_none().max_w(260).truncate().child(item.label))
+            .when(Boolean(item.note), (el) => el.child(div().flex_none().text_size(11).text_color(on ? "#ffffff" : BLUE).child(item.note)))
+            .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? "#ffffff" : t.dim).child(item.desc ?? ""))
+            .when(Boolean(item.detail), (el) => el.child(div().flex_none().text_size(11).text_color(on ? "#ffffff" : t.dim).child(item.detail)));
+        })).size_full()
+        .on_item_click((key, cx) => { const i = Number(key.split(":")[0]); if (!rows[i]) return; if (p.multi) { this.check(rows[i]); cx.notify(); } else this.submit(rows[i]); }))
+      .child(Scrollbar.vertical("vsc-pick").viewport_from_layout().absolute().inset_0())
+      .when(!this.items || !rows.length, (el) => el.child(div().absolute().top(8).left(10).text_size(12).text_color(t.dim)
+        .child(!this.items && !this.text.startsWith("@") ? tr("Loading…") : this.error ?? tr("Nothing found"))));
+    if (!bare) {
+      return root.p(6).gap(6)
+        .child(titleRow)
+        .child(field())
+        .child(listBox)
+        .when(Boolean(p.multi), (el) => el.child(h_flex().flex_none().px(4).pb(2).gap(8).items_center()
+          .child(div().flex_1().text_size(11.5).text_color(t.dim).child(tr("Click marks, Enter applies")))
+          .child(button("pick-ok", "OK", true, () => { this.touched = true; this.submit(); }))));
+    }
+    const compact = !this.text.trim();
+    return root.child(v_flex().id("vsc-pick-panel").w_full()
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .bg(t.popover).border_1().border_color(t.border).rounded(10)
+      // Explicit height: with a frameless overlay the panel's percentage height doesn't
+      // resolve, and the flex_1 list inside would collapse to zero.
+      .when(!compact, (el) => el.h(PICK_HEIGHT))
+      .p(6).gap(6)
+      .child(titleRow)
       .child(field())
-      .child(div().flex_1().min_h(0).relative()
-        .child(v_virtual_list("vsc-pick", rows.length, 24, (i) => `${i}:${rows[i].label}:${rows[i].desc ?? ""}`, (range) =>
-          rows.slice(range.start, range.end).map((item, k) => {
-            const i = range.start + k, on = i === this.at;
-            return h_flex().h(24).w_full().px(8).gap(8).rounded(3).items_center().cursor_pointer()
-              .when(on, (el) => el.bg(BLUE).text_color("#ffffff"))
-              .when(!on, (el) => el.hover((s) => s.bg(t.hover)))
-              .when(Boolean(p.multi), (el) => el.child(div().size(14).flex_none().when(this.checked.has(item.value), (e) => e.child(icon("check", 14)))))
-              .child(item.file ? fileIcon(item.label, 16) : icon(item.icon ?? "git-branch", 14).text_color(on ? "#ffffff" : t.muted))
-              .child(div().flex_none().max_w(260).truncate().child(item.label))
-              .when(Boolean(item.note), (el) => el.child(div().flex_none().text_size(11).text_color(on ? "#ffffff" : BLUE).child(item.note)))
-              .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(on ? "#ffffff" : t.dim).child(item.desc ?? ""))
-              .when(Boolean(item.detail), (el) => el.child(div().flex_none().text_size(11).text_color(on ? "#ffffff" : t.dim).child(item.detail)));
-          })).size_full()
-          .on_item_click((key, cx) => { const i = Number(key.split(":")[0]); if (!rows[i]) return; if (p.multi) { this.check(rows[i]); cx.notify(); } else this.submit(rows[i]); }))
-        .child(Scrollbar.vertical("vsc-pick").viewport_from_layout().absolute().inset_0())
-        .when(!this.items || !rows.length, (el) => el.child(div().absolute().top(8).left(10).text_size(12).text_color(t.dim)
-          .child(!this.items && !this.text.startsWith("@") ? tr("Loading…") : this.error ?? tr("Nothing found")))))
-      .when(Boolean(p.multi), (el) => el.child(h_flex().flex_none().px(4).pb(2).gap(8).items_center()
-        .child(div().flex_1().text_size(11.5).text_color(t.dim).child(tr("Click marks, Enter applies")))
-        .child(button("pick-ok", "OK", true, () => { this.touched = true; this.submit(); }))));
+      .when(!compact, (el) => el.child(listBox)));
   }
 }
