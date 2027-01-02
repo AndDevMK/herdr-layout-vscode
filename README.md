@@ -21,6 +21,7 @@
 - Herdr 桌面应用。基于 0.1.21 版本开发和测试。
 - `git`。
 - [ripgrep](https://github.com/BurntSushi/ripgrep) 可选：没有它时，搜索会使用 `git grep`。
+- [Node.js](https://nodejs.org) 可选：Code Preview 的语法着色在后台由 Node 运行 highlight.js（`mods/vscode/highlight-runner.mjs`）；没有 Node 时 Code Preview 仍可用，只是显示纯文本。
 
 | 系统 | 状态 |
 |---|---|
@@ -130,7 +131,9 @@ herdr-app do layout.switch --name vscode
 
 文本类文件（`.md`、`.txt`、`.rst`、`.adoc`、`.log` 等）默认按编辑区宽度自动换行；代码和配置文件默认不换行。
 
-代码文件默认以只读的 **Code Preview** 打开（highlight.js 支持的语言：Dart、JS/TS、Python、Go、Rust、Java、Kotlin、Swift、Proto、C/C++、C#、PHP、Ruby、Lua、Scala、JSON、YAML、TOML、HTML/CSS、SQL、Shell、Dockerfile、Makefile 等）。预览用 highlight.js 着色，带行号，支持整行选择、复制所选行、Ctrl/Cmd+A 全选，选中行后 Ctrl+Shift+M 可写备注；点面包屑右侧的 **Code Preview** 可切换为 **Text Editor** 编辑，切回预览会显示最新文本。Markdown 和 SVG 保留各自的预览切换；纯文本、无扩展名以及 highlight.js 没有语法的扩展名仍用原生编辑器打开。
+diff 里的图片也能预览：新增/未跟踪显示当前图片，删除显示旧图片（来自暂存区或 HEAD 的 git blob），修改过的图片在面包屑右侧切换 **Previous** / **Current**（各自保留缩放/平移）；状态栏显示当前图片的分辨率和大小。多文件提交视图（commit）里的图片暂不支持，远程机器上的图片仍受图片查看器的本机限制。
+
+代码文件默认以只读的 **Code Preview** 打开（highlight.js 支持的语言：Dart、JS/TS、Python、Go、Rust、Java、Kotlin、Swift、Proto、C/C++、C#、PHP、Ruby、Lua、Scala、JSON、YAML、TOML、HTML/CSS、SQL、Shell、Dockerfile、Makefile 等）。预览先显示纯文本，语法着色在后台由 Node 子进程运行 highlight.js 完成（Herdr 的 mod 脚本单次执行时间很短，放不进同步高亮；没有 Node 时保持纯文本）。预览带行号，支持整行选择、复制所选行、Ctrl/Cmd+A 全选，选中行后 Ctrl+Shift+M 可写备注；点面包屑右侧的 **Code Preview** 可切换为 **Text Editor** 编辑，切回预览会显示最新文本。Markdown 和 SVG 保留各自的预览切换；纯文本、无扩展名以及 highlight.js 没有语法的扩展名仍用原生编辑器打开。
 
 ### 状态栏
 
@@ -199,6 +202,7 @@ Claude Code 只会把 5 小时和 7 天的用量限制汇报给它的 [status li
 |---|---|
 | `layouts/vscode.json` | 窗口布局：区域、尺寸、每个区域显示 mod 的哪个部分，以及主题、圆角面板等外观配置 |
 | `mods/vscode/` | mod 本体：纯 JavaScript；除随仓库携带的 highlight.js 外无依赖、无构建步骤 |
+| `mods/vscode/highlight-runner.mjs` | Code Preview 的 Node 着色脚本：用 highlight.js 把文件切成按行 token，由编辑器通过 `exec` 调用 |
 | `mods/vscode/vendor/highlight.min.mjs` | Code Preview 使用的 highlight.js 完整构建（含全部语言，仅此一处第三方运行时文件） |
 | `mods/vscode/fileicons/` | 由 vscode-icons 生成的文件/文件夹图标与映射表（`tools/build-file-icons.mjs` 生成） |
 | `themes/jetbrains-darcula.json` | 布局自带的 JetBrains Darcula 主题 |

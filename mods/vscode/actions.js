@@ -610,6 +610,10 @@ export function menuItems(menu, a) {
       I(tr("Text Editor"), "editor.cmd", { cmd: "code-source" }, { checked: !a.codeView }),
       I(tr("Code Preview"), "editor.cmd", { cmd: "code-preview" }, { checked: a.codeView }),
     ];
+    case "image-side": return [
+      I(tr("Previous"), "editor.cmd", { cmd: "img-prev" }, { checked: a.side === 0 }),
+      I(tr("Current"), "editor.cmd", { cmd: "img-cur" }, { checked: a.side === 1 }),
+    ];
     case "explorer-item": {
       const dir = a.dir ? a.path : dirName(a.path);
       return [

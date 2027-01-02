@@ -14,7 +14,7 @@ import { openMenu, perform, openDiff } from "./actions.js";
 import { fileLines, diffLines, lineSpan } from "./remark.js";
 import { jobLog } from "./ci.js";
 import { parseToc, hiddenIndices, ancestorIndices } from "./toc.js";
-import { highlightCode, previewLanguage } from "./code-highlight.js";
+import { previewLanguage, plainRows, CODE_HIGHLIGHT_MAX } from "./code-highlight.js";
 
 // Open documents by tab id. The status bar reads the active one's language and line endings.
 export const docs = new Map();
@@ -83,6 +83,43 @@ async function imageCopy(path, on) {
   return `${IMAGES}/${res.stdout.trim()}`;
 }
 
+// A picture from a git revision (HEAD:path, :path for the index, hash:path), copied by its
+// blob id into the image cache. Null when that revision doesn't have the file.
+async function gitImageBlob(root, spec, ext, on) {
+  if (on) throw new Error(tr("The picture is on another machine and can't be shown"));
+  const dir = joinPath(appHome(), IMAGES);
+  const sh = `set -e
+oid=$(git rev-parse --verify --quiet "$1") || exit 5
+[ -n "$oid" ] || exit 5
+sz=$(git cat-file -s "$oid")
+dir="$2"; ext="$3"
+mkdir -p "$dir"
+out="git-$oid-$sz.$ext"
+if [ ! -f "$dir/$out" ]; then
+  t="$dir/.git-$oid.tmp"
+  git cat-file blob "$oid" > "$t" && mv "$t" "$dir/$out"
+  find "$dir" -type f -name 'git-*' -mtime +7 -exec rm -f {} +
+fi
+printf %s "$out"`;
+  const ps = `$ErrorActionPreference='Stop'; $root=${psQuote(winPath(root))}; $spec=${psQuote(spec)}; $dir=${psQuote(winPath(dir))}; $ext=${psQuote(ext)}; ` +
+    `$oid=((& git -C $root rev-parse --verify --quiet $spec) | Out-String).Trim(); if (-not $oid) { exit 5 }; ` +
+    `$sz=((& git -C $root cat-file -s $oid) | Out-String).Trim(); ` +
+    `$out='git-' + $oid + '-' + $sz + '.' + $ext; $target=Join-Path $dir $out; ` +
+    `if (-not (Test-Path -LiteralPath $target)) { $null=New-Item -ItemType Directory -Force -Path $dir; ` +
+    `$tmp=Join-Path $dir ('.git-' + $oid + '.tmp'); ` +
+    `$p=Start-Process -FilePath 'git' -ArgumentList @('-C', $root, 'cat-file', 'blob', $oid) -RedirectStandardOutput $tmp -NoNewWindow -Wait -PassThru; ` +
+    `if ($p.ExitCode -ne 0) { exit 6 }; Move-Item -LiteralPath $tmp -Destination $target -Force }; [Console]::Out.Write($out)`;
+  let res;
+  try {
+    res = await either(null,
+      () => exec("sh", ["-c", sh, "sh", spec, dir, ext], { cwd: root, timeout: 15000 }),
+      () => powershell(ps, { timeout: 15000 }));
+  } catch { return null; }
+  if (res.code !== 0) return null;
+  const name = res.stdout.trim();
+  return name ? `${IMAGES}/${name}` : null;
+}
+
 // Where a picture is drawn: `scale` null fits it to the area (never enlarged), `pan` moves its
 // centre off the area's centre and stops at the picture's edges.
 const IMAGE_PAD = 24, SCALE_MIN = 0.05, SCALE_MAX = 32;
@@ -141,7 +178,24 @@ function tocGaps(data, textSize) {
   return gaps;
 }
 
-const untab = (text) => text.replace(/[^\t]*\t/g, (s) => s.slice(0, -1).padEnd((s.length - 1) - (s.length - 1) % 4 + 4));
+// Expands tabs to 4-column stops. A single linear pass: the old /[^\t]*\t/g regex
+// backtracked quadratically on long lines without tabs (minified JSON) in QuickJS.
+const untab = (text) => {
+  if (!text.includes("\t")) return text;
+  let out = "";
+  let col = 0;
+  for (const ch of text) {
+    if (ch === "\t") {
+      const n = 4 - (col % 4);
+      out += " ".repeat(n);
+      col += n;
+    } else {
+      out += ch;
+      col++;
+    }
+  }
+  return out;
+};
 
 // Numbered rows for a unified diff, with a header row per file for multi-file patches.
 function diffRows(lines) {
@@ -306,6 +360,7 @@ export class EditorPart {
       state, disk: text, base: state.value(), liveText: text, lang, indent, eol: text.includes("\r\n") ? "CRLF" : "LF",
       wrap: wraps, readonly, big, preview: mdFile, dirty: false,
       codeView: true, codeSel: null, codeSrc: null, codeRows: null, codeLongest: 0,
+      codePending: null, codeFailed: null,
       tocSrc: null, tocData: null, tocHeights: null, tocGaps: null, tocView: null, tocScrollTop: 0, tocFlash: null, tocFlashN: 0,
       tocOpen: false, tocCollapsed: new Set(), tocScrollRow: null, tocThumb: null,
     });
@@ -330,7 +385,7 @@ export class EditorPart {
       if (doc.image) {
         // A failed copy (the file is being rewritten, or is gone) keeps the last picture.
         const path = await imageCopy(doc.tab.path, doc.tab.on).catch(() => doc.image);
-        if (doc.image && path !== doc.image) { doc.image = path; cx.notify(); }
+        if (doc.image && path !== doc.image) { doc.image = path; bump(); cx.notify(); }
         if (!doc.state) return;
       }
       const text = await readTextFile(doc.tab.path, { on: doc.tab.on }).catch(() => undefined);
@@ -394,6 +449,7 @@ export class EditorPart {
 
   async loadDiff(doc) {
     const tab = doc.tab;
+    if (IMAGE.test(tab.path)) return this.loadDiffImage(doc);
     let lines;
     if (tab.untracked) {
       const text = await readTextFile(tab.path, { on: tab.on }).catch(() => null);
@@ -416,6 +472,46 @@ export class EditorPart {
     }
     this.setRows(doc, lines);
     doc.rows = doc.rows.filter((r) => r.kind !== "file");
+  }
+
+  // A picture in a diff: the working copy, or the blob in the index/HEAD/commit for the
+  // other side. One picture shows at a time; Previous/Current switches in the breadcrumb.
+  async loadDiffImage(doc) {
+    const tab = doc.tab;
+    if (tab.on) throw new Error(tr("The picture is on another machine and can't be shown"));
+    const ext = (tab.path.split(".").pop() ?? "").toLowerCase();
+    let prev = null, cur = null;
+    if (tab.untracked) {
+      cur = await imageCopy(tab.path, null);
+    } else if (tab.hash) {
+      prev = tab.parent ? await gitImageBlob(tab.root, `${tab.parent}:${tab.orig ?? tab.rel}`, ext) : null;
+      cur = await gitImageBlob(tab.root, `${tab.hash}:${tab.rel}`, ext);
+    } else if (tab.staged) {
+      prev = await gitImageBlob(tab.root, `HEAD:${tab.rel}`, ext);
+      cur = await gitImageBlob(tab.root, `:${tab.rel}`, ext);
+    } else {
+      prev = await gitImageBlob(tab.root, `:${tab.rel}`, ext);
+      cur = await imageCopy(tab.path, null).catch(() => null);
+    }
+    const sides = [];
+    if (prev) sides.push({ key: "prev", label: tr("Previous"), image: prev, natural: null, scale: null, pan: null });
+    if (cur) sides.push({ key: "cur", label: tr("Current"), image: cur, natural: null, scale: null, pan: null });
+    if (!sides.length) throw new Error(tr("Couldn't open the picture"));
+    doc.imageSides = sides;
+    doc.imageIndex = Math.max(0, sides.findIndex((s) => s.key === "cur"));
+    this.showImageSide(doc, doc.imageIndex, null);
+  }
+
+  // Mirrors the chosen side onto the doc fields imageView() reads, keeping each side's zoom/pan.
+  showImageSide(doc, index, cx) {
+    const sides = doc.imageSides;
+    if (!sides || !sides[index]) return;
+    const before = sides[doc.imageIndex];
+    if (before && before !== sides[index]) { before.natural = doc.natural; before.scale = doc.scale; before.pan = doc.pan; }
+    doc.imageIndex = index;
+    const side = sides[index];
+    doc.image = side.image; doc.natural = side.natural; doc.scale = side.scale; doc.pan = side.pan;
+    if (cx) { bump(); cx.notify(); }
   }
 
   async loadCommit(doc) {
@@ -513,6 +609,13 @@ export class EditorPart {
           cx.timer.after(1, () => { try { doc.state?.focus(); } catch {} });
         }
         return;
+      case "img-prev":
+      case "img-cur": {
+        const want = cmd === "img-prev" ? "prev" : "cur";
+        const i = doc?.imageSides ? doc.imageSides.findIndex((s) => s.key === want) : -1;
+        if (i >= 0) this.showImageSide(doc, i, cx);
+        return;
+      }
       case "pin": return this.pin(id);
       case "remark": return this.openRemark(cx);
       case "remark-to": this.remarkTo = id; this.remarkInput?.focus(); cx.notify(); return;
@@ -601,9 +704,9 @@ export class EditorPart {
 
   // An SVG opens as text; its preview draws the version saved on disk.
   previewSvg(doc, cx) {
-    if (doc.preview) { doc.preview = false; doc.image = null; cx.notify(); return; }
+    if (doc.preview) { doc.preview = false; doc.image = null; bump(); cx.notify(); return; }
     cx.spawn(async (cx) => {
-      try { doc.image = await imageCopy(doc.tab.path, doc.tab.on); doc.preview = true; }
+      try { doc.image = await imageCopy(doc.tab.path, doc.tab.on); doc.preview = true; bump(); }
       catch (e) { notify({ title: tr("SVG Preview"), body: String(e?.message ?? e) }); }
       cx.notify();
     });
@@ -908,7 +1011,15 @@ export class EditorPart {
       .when(Boolean(b?.movable), (el) => (this.imageDrag ? el.cursor_grabbing() : el.cursor_grab()))
       // An unseen copy with no limits tells the picture's own size.
       .child(div().id(`ed-image-size-${doc.image}`).absolute().top(0).left(0).flex_none().opacity(0)
-        .on_size_change((s, cx) => { if (s.width && s.height) { doc.natural = size(s); cx.notify(); } })
+        .on_size_change((s, cx) => {
+          if (!s.width || !s.height) return;
+          const next = size(s);
+          if (doc.natural && Math.abs(doc.natural.width - next.width) < 0.5 && Math.abs(doc.natural.height - next.height) < 0.5) return;
+          doc.natural = next;
+          const side = doc.imageSides?.[doc.imageIndex];
+          if (side) side.natural = next;
+          bump(); cx.notify();
+        })
         .child(image(doc.image).flex_none()))
       .when(Boolean(b), (el) => el
         .child(image(doc.image).absolute().left(b.left).top(b.top).w(b.w).h(b.h))
@@ -1063,6 +1174,17 @@ export class EditorPart {
       .child(icon("chevron-down", 12));
   }
 
+  imgSideButton(t, tab, doc, cx) {
+    const side = doc?.imageSides?.[doc.imageIndex];
+    return h_flex().id("ed-img-side").flex_none().h(20).px(8).gap(4).items_center().rounded(4).cursor_pointer()
+      .text_color(t.foreground).text_size(12).opacity(0.85)
+      .hover((s) => s.bg(t.hover).opacity(1))
+      .tooltip(tr("Switch Image Side")).accessibility_label(tr("Switch Image Side"))
+      .on_click((_e, cx) => openMenu("image-side", { id: tab.id, side: doc.imageIndex, root: tab.root, on: tab.on, space: this.space }, "pointer", 200))
+      .child(side?.label ?? "")
+      .child(icon("chevron-down", 12));
+  }
+
   crumbs(t, tab, doc, cx) {
     const root = tab.root ?? "";
     if (tab.kind === "log") return h_flex().id("ed-crumbs").h(22).flex_none().px(16).gap(3).items_center().text_size(12.5).overflow_x_hidden().bg(t.background)
@@ -1081,14 +1203,16 @@ export class EditorPart {
     });
     const mdFile = tab.kind === "file" && doc?.lang?.id === "markdown";
     const codeFile = Boolean(codeLangFor(tab, doc));
+    const imgDiff = tab.kind === "diff" && (doc?.imageSides?.length ?? 0) > 1;
     const left = h_flex().flex_1().min_w(0).gap(3).items_center().overflow_x_hidden()
       .when(tab.kind === "commit", (el) => el.child(icon("commit", 14).text_color(BLUE)).child(div().text_color(t.muted).child(tab.range ? `${tab.title} · ${tab.parent.slice(0, 7)} ↔ ${tab.hash.slice(0, 7)}` : tr("Commit {0}", tab.hash?.slice(0, 10)))))
       .when(tab.kind !== "commit", (el) => el.children(items))
       .when(tab.kind === "diff", (el) => el.child(div().ml(6).text_color(t.dim).child(tab.hash ? `· ${tab.parent ? tab.parent.slice(0, 7) : "∅"} ↔ ${tab.hash.slice(0, 7)}` : tab.staged ? "· HEAD ↔ Index" : tab.untracked ? tr("· new file") : "· Index ↔ Working Tree")));
-    return h_flex().id("ed-crumbs").h(22).flex_none().pl(16).pr(mdFile || codeFile ? 8 : 16).gap(3).items_center().text_size(12.5).bg(t.background)
+    return h_flex().id("ed-crumbs").h(22).flex_none().pl(16).pr(mdFile || codeFile || imgDiff ? 8 : 16).gap(3).items_center().text_size(12.5).bg(t.background)
       .child(left)
       .when(mdFile, (el) => el.child(this.mdModeButton(t, tab, doc, cx)))
-      .when(codeFile, (el) => el.child(this.codeModeButton(t, tab, doc, cx)));
+      .when(codeFile, (el) => el.child(this.codeModeButton(t, tab, doc, cx)))
+      .when(imgDiff, (el) => el.child(this.imgSideButton(t, tab, doc, cx)));
   }
 
   actions(t, tab, doc) {
@@ -1130,15 +1254,55 @@ export class EditorPart {
     return Math.max(0, Math.min(count - 1, Math.floor(((e.local_position?.y ?? 0) / zoom + this.codeScroll.offset().y) / height)));
   }
 
-  // Highlighted runs for the Code Preview, cached until the text or language changes.
-  codeRows(doc, language) {
+  // Highlighted runs for the Code Preview. QuickJS can't finish highlight.js inside Herdr's
+  // script time budget, so plain lines show at once and Node colors them in the background.
+  codeRows(doc, cx) {
     const text = doc.state?.value() ?? "";
-    const lang = language ?? codeLangFor(doc.tab, doc) ?? "plaintext";
-    if (doc.codeSrc !== text || doc.codeLang !== lang) {
-      const { rows, longest } = highlightCode(text, lang, doc.indent?.size ?? 4);
-      doc.codeSrc = text; doc.codeLang = lang; doc.codeRows = rows; doc.codeLongest = longest;
-    }
-    return doc.codeRows ?? [];
+    const lang = codeLangFor(doc.tab, doc) ?? "plaintext";
+    if (doc.codeSrc === text && doc.codeLang === lang && doc.codeRows) return doc.codeRows;
+    const plain = plainRows(text, doc.indent?.size ?? 4);
+    doc.codeSrc = text; doc.codeLang = lang; doc.codeRows = plain.rows; doc.codeLongest = plain.longest;
+    const failed = doc.codeFailed && doc.codeFailed.text === text && doc.codeFailed.lang === lang;
+    if (!checking() && cx && text.length <= CODE_HIGHLIGHT_MAX && !failed) this.startHighlight(doc, text, lang, cx);
+    return doc.codeRows;
+  }
+
+  // Runs highlight-runner.mjs under Node: the mod writes text to a scratch file only when the
+  // file on disk isn't what's shown (unsaved edits or another machine), and the runner deletes it.
+  startHighlight(doc, text, lang, cx) {
+    if (doc.codePending && doc.codePending.text === text && doc.codePending.lang === lang) return;
+    const req = { text, lang };
+    doc.codePending = req;
+    const runner = joinPath(appHome(), "mods/vscode/highlight-runner.mjs");
+    const local = !doc.tab.on && !doc.dirty && doc.disk === text;
+    cx.spawn(async (cx) => {
+      let tmp = null;
+      try {
+        let target = doc.tab.path, mode = "file";
+        if (!local) {
+          tmp = joinPath(appHome(), `.vscode-hl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}.txt`);
+          await writeTextFile(tmp, text, null);
+          target = tmp; mode = "temp";
+        }
+        const res = await exec("node", [runner, lang, target, mode], { timeout: 20000 });
+        if (res.code !== 0) throw new Error(clip(res.stderr || `node exited with ${res.code}`, 200));
+        const data = JSON.parse(res.stdout);
+        if (doc.codePending === req) doc.codePending = null;
+        if (docs.get(doc.tab.id) !== doc || !doc.state) return;
+        if (doc.state.value() !== text || (codeLangFor(doc.tab, doc) ?? "plaintext") !== lang) return;
+        doc.codeRows = data.rows.map((row) => row.map(([kind, t]) => ({ text: t, kind: kind || null })));
+        doc.codeLongest = Number(data.longest) || 0;
+        doc.codeSrc = text; doc.codeLang = lang; doc.codeFailed = null;
+        cx.notify();
+      } catch {
+        // No Node or a failed run: keep the plain lines and don't retry this text.
+        if (doc.codePending === req) {
+          doc.codePending = null;
+          doc.codeFailed = req;
+        }
+        cx.notify();
+      }
+    });
   }
 
   codeSelectedText(doc) {
@@ -1157,15 +1321,15 @@ export class EditorPart {
       if (text) cx.write_to_clipboard(text);
       cx.stop_propagation();
     } else if (k === "cmd-a" || k === "ctrl-a") {
-      const rows = this.codeRows(doc);
+      const rows = doc.codeRows ?? [];
       if (rows.length) { doc.codeSel = { a: 0, b: rows.length - 1, dragging: false }; cx.notify(); }
       cx.stop_propagation();
     }
   }
 
-  // Read-only Dart view: highlighted lines from highlight.js, selected and copied by whole lines.
+  // Read-only code view: highlighted lines from highlight.js, selected and copied by whole lines.
   codePreview(t, tab, doc, size, cx) {
-    const rows = this.codeRows(doc);
+    const rows = this.codeRows(doc, cx);
     const height = Math.ceil(size * 1.5), cw = size * 0.6;
     const gutter = Math.ceil(String(Math.max(1, rows.length)).length * cw) + 20;
     const width = Math.max(400, Math.ceil((doc.codeLongest ?? 0) * cw) + gutter + 24);
@@ -1182,7 +1346,7 @@ export class EditorPart {
       .font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
       .on_key_down((e, cx) => this.codeKey(doc, e, cx))
       .on_mouse_down("left", (_e, cx) => this.codeFocus.focus())
-      .child(div().id("ed-code-x").size_full().overflow_x_scrollbar()
+      .child(div().id("ed-code-x").size_full().overflow_x_scrollbar().mode("hover")
         .on_mouse_down("left", (e, cx) => {
           this.codeFocus.focus();
           const at = this.pickCodeRow(e, height, rows.length);
@@ -1201,7 +1365,7 @@ export class EditorPart {
         })
         .child(div().w(width).min_w_full().h_full().child(
           v_virtual_list("ed-code-list", rows.length, height, (i) => String(i), (range) => rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.codeScroll).size_full())))
-      .child(Scrollbar.vertical("ed-code-list").viewport_from_layout().absolute().inset_0());
+      .child(Scrollbar.vertical("ed-code-list").viewport_from_layout().absolute().inset_0().mode("hover"));
   }
 
   diffView(t, doc, size) {
@@ -1225,7 +1389,7 @@ export class EditorPart {
     };
     const rows = doc.rows ?? [];
     return div().flex_1().min_h(0).relative().font_family(settings().font_family ?? "JetBrains Mono").text_size(size)
-      .child(div().id("ed-diff-x").size_full().overflow_x_scrollbar()
+      .child(div().id("ed-diff-x").size_full().overflow_x_scrollbar().mode("hover")
         .on_mouse_down("left", (e, cx) => {
           const at = this.pickRow(e, height, rows.length);
           this.picked = { id, a: e.modifiers?.shift && picked ? picked.a : at, b: at, dragging: true };
@@ -1239,7 +1403,7 @@ export class EditorPart {
         })
         .on_window_mouse_up("left", (_e, cx) => this.pickEnd(cx))
         .child(div().w(width).min_w_full().h_full().child(v_virtual_list("ed-diff", rows.length, height, (i) => String(i), (range) => rows.slice(range.start, range.end).map((r, k) => row(r, range.start + k))).track_scroll(this.diffScroll).size_full())))
-      .child(Scrollbar.vertical("ed-diff").viewport_from_layout().absolute().inset_0());
+      .child(Scrollbar.vertical("ed-diff").viewport_from_layout().absolute().inset_0().mode("hover"));
   }
 
   commitHeader(t, doc) {
@@ -1385,6 +1549,8 @@ export class EditorPart {
       body = showsCodePreview(tab, doc)
         ? this.codePreview(t, tab, doc, size, cx)
         : Editor.new(doc.state).font_family(s.font_family ?? "JetBrains Mono").text_size(size).flex_1().min_h(0);
+    else if (tab.kind === "diff" && doc.imageSides)
+      body = this.imageView(t, doc);
     else body = v_flex().flex_1().min_h(0).when(tab.kind === "commit", (el) => el.child(this.commitHeader(t, doc))).child(this.diffView(t, doc, Math.max(12, size * 0.8)));
 
     const bar = doc ? this.conflictBar(t, doc) : null;

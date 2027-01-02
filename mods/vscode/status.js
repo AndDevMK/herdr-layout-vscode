@@ -31,6 +31,19 @@ function limitInfo(name, span, limit) {
   return { name, used: Math.min(100, Math.max(0, limit.used_percentage)), percent, rest: left(rest), tip: tr("Claude's {0} limit: {1} used\nResets in {2}, {3}\n{4}", span, percent, left(rest), when, seen) };
 }
 
+// Picture info for the status bar: pixel size from the measured image, byte size from the
+// cache copy's name (hash-mtime-size.ext).
+function imageBytes(doc) {
+  const m = /-(\d+)\.[^./\\]+$/.exec(doc?.image ?? "");
+  return m ? Number(m[1]) : 0;
+}
+function formatBytes(n) {
+  if (!(n > 0)) return "";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(2)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
 // A limit's bar uncovers the start of one fixed scale, so its end has the color of the use so far.
 const SCALE = [[0, 0x0aac23], [50, 0xfbb315], [75, 0xf5822b], [90, 0xdc3c3d], [100, 0xdc3c3d]];
 const BAR = { w: 72, h: 8, r: 3 };
@@ -114,6 +127,11 @@ export class Status {
         .child(item("st-enc", null, null).child(div().child("UTF-8")))
         .child(item("st-eol", null, null).child(div().child(doc.eol ?? "LF")))
         .child(item("st-lang", null, null).child(icon("code", 13)).child(div().child(doc.lang?.name ?? ""))))
+      .when(Boolean(doc?.image), (el) => el
+        .when(Boolean(doc.natural), (el) => el.child(item("st-img-size", tr("Image dimensions"), null)
+          .child(icon("image", 13)).child(div().child(`${Math.round(doc.natural.width)}x${Math.round(doc.natural.height)}`))))
+        .when(imageBytes(doc) > 0, (el) => el.child(item("st-img-bytes", tr("Image file size"), null)
+          .child(div().child(formatBytes(imageBytes(doc)))))))
       .when(need.length > 0, (el) => el.child(item("st-waiting", tr("Waiting for you (Ctrl+Shift+A goes to the next):\n{0}", names(need)), () => perform("agent.next", a))
         .text_color(need[0].status === "blocked" ? t.blocked : t.done).child(icon("bell", 13)).child(div().child(tr("{0} waiting", need.length)))))
       .when(Boolean(stage), (el) => el.child(item("st-stage", stage.tip, center().terminal ? null : showTerminal)
