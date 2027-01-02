@@ -76,7 +76,9 @@ export class Activity {
           .when(on, (el) => el.bg(t.surface))
           .when(!on, (el) => el.hover((s) => s.bg(t.hover).text_color(t.foreground)))
           .child(icon(v.icon, 24))
-          .when(v.id === "scm" && changes > 0, (el) => el.child(div().absolute().top(20).left(20).child(badge(t, changes > 999 ? "1k+" : changes)))));
+          // VSCode pins the badge to the item's lower right (24 px down, 8 px from the rail): wider counts grow left, clear of the edge.
+          .when(v.id === "scm" && changes > 0, (el) => el.child(div().absolute().top(20).right(4).child(
+            badge(t, changes > 999 ? "1k+" : changes).text_size(9).font_semibold().px(4).min_w(8)))));
     };
     return v_flex().id("vsc-activity").size_full().bg(t.chrome).rounded(8).border_1().border_color(PANEL_BORDER).overflow_hidden()
       .children(VIEWS.map(item))
